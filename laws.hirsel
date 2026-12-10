@@ -1,0 +1,90 @@
+fn differs(what: String, got: String, want: String) {
+    let mut m = string.from(what)
+    string.push(mut m, ": got\n")
+    string.push(mut m, sanitize(got))
+    string.push(mut m, "\nwant\n")
+    string.push(mut m, sanitize(want))
+    fail(take m)
+}
+
+/// ECMA-48 SGR codes for bold red and underlined bright blue.
+@test
+fn sgr_styles() -> Result[(), ()] {
+    let red = Style(fg: Some(Red), bold: true, dim: false, underline: false)
+    if paint("x", red, true) != "\u{1b}[1;31mx\u{1b}[0m" || paint("x", red, false) != "x" {
+        fail("bold red")
+    }
+    let blue = Style(fg: Some(BrightBlue), bold: false, dim: false, underline: true)
+    if paint("y", blue, true) != "\u{1b}[4;94my\u{1b}[0m" {
+        fail("underlined bright blue")
+    }
+    Ok(())
+}
+
+/// bug: a control a terminal acts on (CR, ESC, a C1 CSI, DEL, a bidirectional override)
+/// passes through, or tab, newline or ordinary text is changed.
+/// oracle: caret notation (`^` and the code plus 0x40; DEL is `^?`), the C1 map onto it
+/// (U+009B CSI is `^[`, U+0085 is `^E`) and the bidi controls of UAX #9 §2 shown as `<U+XXXX>`.
+@test
+fn sanitize_controls() -> Result[(), ()] {
+    let mut rows: List[(String, String)] = list.new()
+    list.push(mut rows, ("a\rb", "a^Mb"))
+    list.push(mut rows, ("\u{1b}[31m", "^[[31m"))
+    list.push(mut rows, ("\u{9b}31m", "^[31m"))
+    list.push(mut rows, ("\u{85}", "^E"))
+    list.push(mut rows, ("\u{0}\u{7f}", "^@^?"))
+    list.push(mut rows, ("x\u{202e}y", "x<U+202E>y"))
+    list.push(mut rows, ("\u{2066}\u{2069}", "<U+2066><U+2069>"))
+    list.push(mut rows, ("\u{2029}", "\u{2029}"))
+    list.push(mut rows, ("t\tn\né", "t\tn\né"))
+    for r in rows {
+        let got = sanitize(r.0)
+        if got != r.1 {
+            differs("sanitize", got, string.from(r.1))
+        }
+    }
+    Ok(())
+}
+
+/// bug: the wide table is stale for std's Unicode version, a range edge is off by one, or a
+/// control, mark or escape sequence is counted as a column.
+/// oracle: EastAsianWidth-18.0.0.txt read by hand: 1100..115F W, 3000 F, 303E W, 303F N,
+/// 3040 unlisted (N by @missing), 3041 W, FF01 F, 1F003 N, 1F004 W, 1F005 N, 2FA20..2FFFD W,
+/// 3FC40..3FFFD W; U+0301 is Mn and U+200B is Cf (UnicodeData.txt).
+@test
+fn display_width() -> Result[(), ()] {
+    if WIDE_VERSION != char.UNICODE_VERSION {
+        fail("the wide table is for another Unicode version: run tools/width_table.py")
+    }
+    let mut rows: List[(char, u64)] = list.new()
+    list.push(mut rows, ('a', 1))
+    list.push(mut rows, ('\u{1100}', 2))
+    list.push(mut rows, ('\u{115f}', 2))
+    list.push(mut rows, ('\u{3000}', 2))
+    list.push(mut rows, ('\u{303e}', 2))
+    list.push(mut rows, ('\u{303f}', 1))
+    list.push(mut rows, ('\u{3040}', 1))
+    list.push(mut rows, ('\u{3041}', 2))
+    list.push(mut rows, ('\u{ff01}', 2))
+    list.push(mut rows, ('\u{1f003}', 1))
+    list.push(mut rows, ('\u{1f004}', 2))
+    list.push(mut rows, ('\u{1f005}', 1))
+    list.push(mut rows, ('\u{2fffd}', 2))
+    list.push(mut rows, ('\u{2fffe}', 1))
+    list.push(mut rows, ('\u{3fffd}', 2))
+    list.push(mut rows, ('\u{3fffe}', 1))
+    list.push(mut rows, ('\u{301}', 0))
+    list.push(mut rows, ('\u{200b}', 0))
+    list.push(mut rows, ('\u{7}', 0))
+    for r in rows {
+        if char_width(r.0) != r.1 {
+            let mut m = string.from("width of U+")
+            string.push_uint(mut m, int.widen(char.to_u32(r.0)), 16, 4, '0')
+            fail(take m)
+        }
+    }
+    if width("\u{1b}[31m日本\u{1b}[0m e\u{301}") != 6 {
+        fail("an escaped wide text")
+    }
+    Ok(())
+}
