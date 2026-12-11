@@ -76,7 +76,7 @@ pub fn paint(text: String, st: Style, on: bool) -> String {
         if i > 0 {
             string.push(mut out, ";")
         }
-        string.push_u64(mut out, codes[i])
+        string.push(mut out, "\(codes[i])")
     }
     string.push(mut out, "m")
     string.push(mut out, text)
