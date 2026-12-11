@@ -1,3 +1,9 @@
+//! Terminal display widths, ANSI SGR styling, and control sanitization.
+//!
+//! Applies 16-color ANSI SGR formatting (`Color`, `Style`, `paint`), strips
+//! unsafe terminal control sequences (`sanitize`), and measures Unicode display
+//! column widths (`char_width`, `width`).
+
 /// The 16 named terminal colours.
 pub type Color: key =
     Black
