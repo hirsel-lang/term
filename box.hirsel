@@ -1,0 +1,181 @@
+//! Bordered panels, callouts and key-value summaries.
+//!
+//! ```text
+//! ╭─ Build ───────╮   ┃ Note
+//! │ target  x86   │   ┃ Body text.
+//! │ status  ok    │
+//! ╰───────────────╯
+//! ```
+
+/// The border glyphs: `Square` (`┌─┐│`), `Rounded` (`╭─╮│`), `Heavy` (`┏━┓┃`), `Double`
+/// (`╔═╗║`) or `Ascii` (`+-+|`).
+pub type Frame: key = Square | Rounded | Heavy | Double | Ascii
+
+/// A panel's look. `padding` spaces sit between each side border and the text. `width`,
+/// when set, is the panel's whole width, borders included, and the body wraps to fit;
+/// without it the panel is as wide as its widest line (or its title).
+pub type Panel {
+    frame: Frame,
+    title: Option[String],
+    padding: u64,
+    width: Option[u64]
+}
+
+/// A `Rounded` panel without a title, one space of padding and no fixed width.
+pub fn panel() -> Panel {
+    Panel(frame: Rounded, title: None, padding: 1, width: None)
+}
+
+// (top left, top right, bottom left, bottom right, horizontal, vertical)
+fn glyphs(f: Frame) -> (String, String, String, String, String, String) {
+    match f {
+        Square => ("┌", "┐", "└", "┘", "─", "│"),
+        Rounded => ("╭", "╮", "╰", "╯", "─", "│"),
+        Heavy => ("┏", "┓", "┗", "┛", "━", "┃"),
+        Double => ("╔", "╗", "╚", "╝", "═", "║"),
+        Ascii => ("+", "+", "+", "+", "-", "|"),
+    }
+}
+
+// `text` without one trailing newline.
+fn chomp(text: String) -> View[String] in text {
+    match string.strip_suffix(text, "\n") {
+        Some(t) => t,
+        None => view text,
+    }
+}
+
+/// `body` in a frame, as lines each ending in `\n`. One trailing newline of `body` is
+/// ignored, so a rendered table or tree can be framed. A title sits in the top border,
+/// `─ Title ─`, widening the panel or, under a fixed width, cut with `…` (and dropped when
+/// there is no room for one column of it); newlines in it become spaces.
+pub fn render(body: String, p: Panel) -> String {
+    let (tl, tr, bl, br, h, v) = glyphs(p.frame)
+    let pad = p.padding
+    let text = chomp(body)
+    let mut span: u64 = 0
+    let lines = match p.width {
+        Some(w) => {
+            span = int.saturating_sub(w, 2)
+            if span < 2 * pad + 1 {
+                span = 2 * pad + 1
+            }
+            wrap.wrap_lines(text, span - 2 * pad)
+        },
+        None => wrap.split_lines(text),
+    }
+    for line in lines {
+        let need = term.width(line) + 2 * pad
+        if need > span {
+            span = need
+        }
+    }
+    let mut title = string.new()
+    if let Some(t) = p.title {
+        string.push_replaced(mut title, t, "\n", " ")
+    }
+    let fixed = match p.width {
+        Some(_) => true,
+        None => false,
+    }
+    if !string.is_empty(title) {
+        let tw = term.width(title)
+        if !fixed && tw + 4 > span {
+            span = tw + 4
+        } else if tw + 4 > span {
+            title = if span >= 5 {
+                wrap.truncate_visible(title, span - 4, "…")
+            } else {
+                string.new()
+            }
+        }
+    }
+    let inner = span - 2 * pad
+    let mut out = string.new()
+    string.push(mut out, tl)
+    if string.is_empty(title) {
+        string.push_repeat(mut out, h, span)
+    } else {
+        string.push(mut out, h)
+        string.push(mut out, " ")
+        string.push(mut out, title)
+        string.push(mut out, " ")
+        string.push_repeat(mut out, h, int.saturating_sub(span, term.width(title) + 3))
+    }
+    string.push(mut out, tr)
+    string.push(mut out, "\n")
+    for line in lines {
+        string.push(mut out, v)
+        string.push_fill(mut out, ' ', pad)
+        string.push(mut out, wrap.pad_visible_right(line, inner))
+        string.push_fill(mut out, ' ', pad)
+        string.push(mut out, v)
+        string.push(mut out, "\n")
+    }
+    string.push(mut out, bl)
+    string.push_repeat(mut out, h, span)
+    string.push(mut out, br)
+    string.push(mut out, "\n")
+    out
+}
+
+/// `body` behind the frame's vertical bar, with `title` (unless empty) on the first line:
+/// `┃ Note` then `┃ body`. Lines end in `\n`; one trailing newline of `body` is ignored,
+/// and a line with no text is the bar alone.
+pub fn callout(title: String, body: String, frame: Frame) -> String {
+    let (_, _, _, _, _, v) = glyphs(frame)
+    let mut out = string.new()
+    if !string.is_empty(title) {
+        push_barred(mut out, v, title)
+    }
+    push_barred(mut out, v, chomp(body))
+    out
+}
+
+fn push_barred(mut out: String, bar: String, text: String) {
+    for line in wrap.split_lines(text) {
+        string.push(mut out, bar)
+        if !string.is_empty(line) {
+            string.push(mut out, " ")
+            string.push(mut out, line)
+        }
+        string.push(mut out, "\n")
+    }
+}
+
+/// Rows of `key  value`, keys left-aligned in a column as wide as the widest key and values
+/// two spaces after it, as lines each ending in `\n`. A value's later lines line up under
+/// its first. Keys are single lines. No line ends in a space.
+pub fn key_values(rows: List[(String, String)]) -> String {
+    let mut kw: u64 = 0
+    for r in rows {
+        let w = term.width(r.0)
+        if w > kw {
+            kw = w
+        }
+    }
+    let mut out = string.new()
+    for r in rows {
+        let values = wrap.split_lines(r.1)
+        for k in 0 .. list.len(values) {
+            let mut line = if k == 0 {
+                wrap.pad_visible_right(r.0, kw)
+            } else {
+                let mut indent = string.new()
+                string.push_fill(mut indent, ' ', kw)
+                indent
+            }
+            string.push(mut line, "  ")
+            string.push(mut line, values[k])
+            wrap.trim_end_spaces(mut line)
+            string.push(mut out, line)
+            string.push(mut out, "\n")
+        }
+    }
+    out
+}
+
+/// `key_values(rows)` in a `frame` panel titled `title`, padded by one space.
+pub fn summary(title: String, rows: List[(String, String)], frame: Frame) -> String {
+    render(key_values(rows), Panel(frame, title: Some(string.from(title)), padding: 1, width: None))
+}

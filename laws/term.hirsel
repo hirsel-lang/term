@@ -1,4 +1,4 @@
-fn differs(what: String, got: String, want: String) {
+pkg fn differs(what: String, got: String, want: String) {
     let mut m = string.from(what)
     string.push(mut m, ": got\n")
     string.push(mut m, sanitize(got))
@@ -50,7 +50,9 @@ fn sanitize_controls() -> Result[(), ()] {
 /// control, mark or escape sequence is counted as a column.
 /// oracle: EastAsianWidth-18.0.0.txt read by hand: 1100..115F W, 3000 F, 303E W, 303F N,
 /// 3040 unlisted (N by @missing), 3041 W, FF01 F, 1F003 N, 1F004 W, 1F005 N, 2FA20..2FFFD W,
-/// 3FC40..3FFFD W; U+0301 is Mn and U+200B is Cf (UnicodeData.txt).
+/// 3FC40..3FFFD W; U+0301 is Mn and U+200B is Cf (UnicodeData.txt). ECMA-35 section 13: `ESC ( B`
+/// (tput sgr0's charset reset) is one escape of intermediate `(` and final `B`; ECMA-48 8.3.27
+/// and 8.3.2: DCS and APC strings end at ST.
 @test
 fn display_width() -> Result[(), ()] {
     if WIDE_VERSION != char.UNICODE_VERSION {
@@ -85,6 +87,9 @@ fn display_width() -> Result[(), ()] {
     }
     if width("\u{1b}[31m日本\u{1b}[0m e\u{301}") != 6 {
         fail("an escaped wide text")
+    }
+    if width("\u{1b}(B\u{1b}[mx\u{1b}P1$r\u{1b}\\\u{1b}_apc\u{7}") != 1 {
+        fail("tput sgr0, a DCS and an APC take no columns")
     }
     Ok(())
 }

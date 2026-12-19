@@ -1,0 +1,72 @@
+//! Whether to colour output, decided from values the caller reads, and escape-free text.
+//!
+//! Nothing here reads the environment or asks whether a stream is a terminal: the caller
+//! passes `NO_COLOR`, `CLICOLOR_FORCE` and `TERM` (or `None` when unset) and the stream's
+//! terminal flag, so the package needs no `Env` or `Stdout` grant.
+
+/// What the user asked for, typically through `--color=auto|always|never`.
+pub type ColorChoice: key = Auto | Always | Never
+
+// Set and non-empty. An empty variable counts as unset (no-color.org, bixense CLICOLOR).
+fn set(v: Option[String]) -> bool {
+    match v {
+        Some(t) => string.byte_len(t) > 0,
+        None => false,
+    }
+}
+
+/// Whether to emit colour. `Always` and `Never` win. Under `Auto`: a non-empty `NO_COLOR`
+/// disables colour; otherwise a non-empty `CLICOLOR_FORCE` other than `0` enables it even
+/// off a terminal; otherwise an unset, empty or `dumb` `TERM` disables it; otherwise colour
+/// follows `is_tty`. Pass each variable's value, or `None` when it is unset.
+pub fn resolve_color(
+    choice: ColorChoice,
+    is_tty: bool,
+    no_color_env: Option[String],
+    clicolor_force: Option[String],
+    term_env: Option[String],
+) -> bool {
+    match choice {
+        Always => return true,
+        Never => return false,
+        Auto => {}
+    }
+    if set(no_color_env) {
+        return false
+    }
+    if let Some(f) = clicolor_force {
+        if string.byte_len(f) > 0 && f != "0" {
+            return true
+        }
+    }
+    match term_env {
+        None => return false,
+        Some(t) => if string.byte_len(t) == 0 || t == "dumb" {
+            return false
+        },
+    }
+    is_tty
+}
+
+/// `text` without its escape sequences: CSI (`ESC [` to a final byte 0x40 to 0x7E), OSC
+/// (`ESC ]` to BEL or `ESC \`) and two-scalar escapes, as `term.width` skips them. Every
+/// other scalar is kept, so `term.width(strip_ansi(t)) == term.width(t)`.
+pub fn strip_ansi(text: String) -> String {
+    let mut out = string.with_capacity(string.byte_len(text))
+    let mut at: u64 = 0
+    while let Some((c, next)) = string.next_scalar(text, at) {
+        if c == '\u{1b}' {
+            at = term.escape_end(text, at)
+        } else {
+            string.push_char(mut out, c)
+            at = next
+        }
+    }
+    out
+}
+
+/// The columns `text` takes on a terminal: `term.width`, which skips escape sequences, gives
+/// wide and fullwidth scalars two columns and marks, format characters and controls none.
+pub fn visible_width(text: String) -> u64 {
+    term.width(text)
+}

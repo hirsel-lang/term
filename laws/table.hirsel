@@ -1,0 +1,168 @@
+fn expect(what: String, got: String, want: String) {
+    if got != want {
+        term.differs(what, got, want)
+    }
+}
+
+// Left, right and centred columns, a CJK cell, a short row and a row with an extra cell.
+fn sample() -> Table {
+    let mut t = new(["Name", "Qty", "Note"])
+    t.aligns = [Left, Right, Center]
+    add_row(mut t, ["apple", "3", "red fruit"])
+    add_row(mut t, ["日本", "12"])
+    add_row(mut t, ["kiwi", "100", "green and fuzzy", "extra"])
+    t
+}
+
+/// bug: a column is sized by bytes or scalars instead of columns, a short row is not
+/// padded with empty cells, centring puts the odd column first, a rule's junctions miss
+/// the column edges, or a plain row keeps trailing spaces.
+/// oracle: hand-drawn tables: column width = widest cell by UAX #11 (日本 is 4), one space
+/// of margin inside bordered cells, two spaces between plain columns.
+@test
+fn table_borders() -> Result[(), ()] {
+    let mut t = sample()
+    t.border = Rounded
+    expect(
+        "rounded",
+        render(t),
+        #|╭───────┬─────┬─────────────────┬───────╮
+        #|│ Name  │ Qty │      Note       │       │
+        #|├───────┼─────┼─────────────────┼───────┤
+        #|│ apple │   3 │    red fruit    │       │
+        #|│ 日本  │  12 │                 │       │
+        #|│ kiwi  │ 100 │ green and fuzzy │ extra │
+        #|╰───────┴─────┴─────────────────┴───────╯
+        #|
+        ,
+    )
+    t.border = Plain
+    expect(
+        "plain",
+        render(t),
+        #|Name   Qty       Note
+        #|apple    3     red fruit
+        #|日本    12
+        #|kiwi   100  green and fuzzy  extra
+        #|
+        ,
+    )
+    let mut c = new(["a", "bb"])
+    c.border = Compact
+    add_row(mut c, ["xyz", ""])
+    expect(
+        "compact",
+        render(c),
+        #|a    bb
+        #|───  ──
+        #|xyz
+        #|
+        ,
+    )
+    let mut h = new(list.new())
+    h.border = Plain
+    add_row(mut h, ["a"])
+    add_row(mut h, ["b", "c"])
+    expect("headerless plain", render(h), "a\nb  c\n")
+    let mut only = new(["h1", "h2"])
+    only.border = Plain
+    expect("headers only", render(only), "h1  h2\n")
+    let mut empty = new(list.new())
+    expect("no columns", render(empty), "")
+    add_row(mut empty, list.new())
+    expect("an empty row", render(empty), "")
+    Ok(())
+}
+
+/// bug: a styled cell is measured with its escapes, or a style spanning a cell's lines
+/// colours the border after it.
+/// oracle: hand-drawn: escapes take no columns and each cell line closes its own style.
+@test
+fn table_ascii_styled() -> Result[(), ()] {
+    let mut t = new(["id", "name"])
+    t.border = Ascii
+    t.aligns = [Right]
+    add_row(mut t, ["1", "\u{1b}[31mred\u{1b}[0m"])
+    add_row(mut t, ["22", "\u{1b}[32mmulti\nline\u{1b}[0m"])
+    let mut want = string.new()
+    string.push(mut want, "+----+-------+\n")
+    string.push(mut want, "| id | name  |\n")
+    string.push(mut want, "+----+-------+\n")
+    string.push(mut want, "|  1 | \u{1b}[31mred\u{1b}[0m   |\n")
+    string.push(mut want, "| 22 | \u{1b}[32mmulti\u{1b}[0m |\n")
+    string.push(mut want, "|    | \u{1b}[32mline\u{1b}[0m  |\n")
+    string.push(mut want, "+----+-------+\n")
+    expect("ascii", render(t), want)
+    Ok(())
+}
+
+/// bug: a Markdown table lacks the delimiter row GFM requires, mismarks an alignment,
+/// leaves a `|` that splits the cell, or breaks a row at a newline.
+/// oracle: GitHub Flavored Markdown spec 0.29, section 4.10 (tables): a delimiter row of at
+/// least three dashes per column with `:` for alignment, `\|` for a literal pipe.
+@test
+fn table_markdown() -> Result[(), ()] {
+    let mut t = new(["a", "b", "c"])
+    t.border = Markdown
+    t.aligns = [Left, Right, Center]
+    add_row(mut t, ["x|y", "1", "two\nlines"])
+    expect(
+        "markdown",
+        render(t),
+        #|| a    |   b |      c       |
+        #|| ---- | --: | :----------: |
+        #|| x\|y |   1 | two<br>lines |
+        #|
+        ,
+    )
+    let mut h = new(list.new())
+    h.border = Markdown
+    add_row(mut h, ["a", "b"])
+    expect(
+        "headerless markdown",
+        render(h),
+        #||     |     |
+        #|| --- | --- |
+        #|| a   | b   |
+        #|
+        ,
+    )
+    Ok(())
+}
+
+/// bug: a capped column still sizes to its widest cell, wraps where it should cut or the
+/// reverse, or cuts without the ellipsis.
+/// oracle: hand-wrapped at 6 columns ("green and fuzzy" fills as green / and / fuzzy) and
+/// hand-cut to 5 columns plus `…`.
+@test
+fn table_max_width() -> Result[(), ()] {
+    let mut t = new(["k", "note"])
+    add_row(mut t, ["a", "green and fuzzy"])
+    t.max_width = Some(6)
+    expect(
+        "wrap",
+        render(t),
+        #|╭───┬───────╮
+        #|│ k │ note  │
+        #|├───┼───────┤
+        #|│ a │ green │
+        #|│   │ and   │
+        #|│   │ fuzzy │
+        #|╰───┴───────╯
+        #|
+        ,
+    )
+    t.overflow = Truncate
+    expect(
+        "truncate",
+        render(t),
+        #|╭───┬────────╮
+        #|│ k │ note   │
+        #|├───┼────────┤
+        #|│ a │ green… │
+        #|╰───┴────────╯
+        #|
+        ,
+    )
+    Ok(())
+}

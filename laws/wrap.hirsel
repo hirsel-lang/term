@@ -1,0 +1,204 @@
+fn show(lines: List[String]) -> String {
+    let mut out = string.new()
+    string.join(mut out, lines, "|\n")
+    out
+}
+
+fn expect_lines(what: String, got: List[String], want: List[String]) {
+    if got != want {
+        term.differs(what, show(got), show(want))
+    }
+}
+
+fn row(
+    mut rows: List[(String, u64, List[String])],
+    text: String,
+    width: u64,
+    take want: List[String],
+) {
+    list.push(mut rows, (string.from(text), width, take want))
+}
+
+/// bug: the greedy fill breaks too early or late, keeps spaces at a break or line end,
+/// loses an empty line, splits a long word wrongly, cuts a wide scalar, or separates a mark
+/// from its base.
+/// oracle: hand-wrapped with textwrap's first-fit rules (break at spaces, drop trailing
+/// spaces, split words longer than the line) and UAX #11 widths (CJK and katakana W = 2).
+@test
+fn wrap_plain() -> Result[(), ()] {
+    let mut rows: List[(String, u64, List[String])] = list.new()
+    row(mut rows, "the quick brown fox jumps", 10, ["the quick", "brown fox", "jumps"])
+    row(mut rows, "", 5, [""])
+    row(mut rows, "a\n\nb\n", 5, ["a", "", "b", ""])
+    row(mut rows, "abcdefg x", 3, ["abc", "def", "g x"])
+    row(mut rows, "ab c", 0, ["a", "b", "c"])
+    row(mut rows, "  indented text", 20, ["  indented text"])
+    row(mut rows, "  indented", 8, ["indented"])
+    row(mut rows, "a    b", 3, ["a", "b"])
+    row(mut rows, "a   ", 10, ["a"])
+    row(mut rows, "   ", 10, [""])
+    row(mut rows, "日本語 テキスト", 6, ["日本語", "テキス", "ト"])
+    row(mut rows, "日本", 1, ["日", "本"])
+    row(mut rows, "a日", 2, ["a", "日"])
+    row(mut rows, "e\u{301}e\u{301}e\u{301}", 2, ["e\u{301}e\u{301}", "e\u{301}"])
+    row(mut rows, "fits exactly", 12, ["fits exactly"])
+    for r in rows {
+        expect_lines(r.0, wrap_lines(r.0, r.1), r.2)
+    }
+    if wrap_text("the quick brown fox", 9) != "the quick\nbrown fox" {
+        fail("wrap_text joins with newlines")
+    }
+    Ok(())
+}
+
+/// bug: a style open at a break bleeds into what follows the line (a border, the next
+/// line) or is lost on the next line; a reset or a `38;5;0` palette colour is misread.
+/// oracle: ECMA-48 8.3.117 (SGR 0 or an empty parameter resets; parameters apply left to
+/// right) and the xterm 38;5;n form, hand-applied to each line.
+@test
+fn wrap_styles() -> Result[(), ()] {
+    let mut rows: List[(String, u64, List[String])] = list.new()
+    row(
+        mut rows,
+        "\u{1b}[31mred words here\u{1b}[0m ok",
+        6,
+        ["\u{1b}[31mred\u{1b}[0m", "\u{1b}[31mwords\u{1b}[0m", "\u{1b}[31mhere\u{1b}[0m", "ok"],
+    )
+    row(
+        mut rows,
+        "plain \u{1b}[1mbold text\u{1b}[0m",
+        5,
+        ["plain", "\u{1b}[1mbold\u{1b}[0m", "\u{1b}[1mtext\u{1b}[0m"],
+    )
+    row(mut rows, "\u{1b}[32ma\nb\u{1b}[0m", 10, ["\u{1b}[32ma\u{1b}[0m", "\u{1b}[32mb\u{1b}[0m"])
+    row(
+        mut rows,
+        "\u{1b}[38;5;0mab cd",
+        2,
+        ["\u{1b}[38;5;0mab\u{1b}[0m", "\u{1b}[38;5;0mcd\u{1b}[0m"],
+    )
+    row(
+        mut rows,
+        "\u{1b}[1;0;32mab cd",
+        2,
+        ["\u{1b}[1;0;32mab\u{1b}[0m", "\u{1b}[1;0;32mcd\u{1b}[0m"],
+    )
+    row(mut rows, "\u{1b}[1;0mab cd", 2, ["\u{1b}[1;0mab", "cd"])
+    row(mut rows, "\u{1b}[4mab\u{1b}[m cd", 2, ["\u{1b}[4mab\u{1b}[m", "cd"])
+    row(mut rows, "ab\u{1b}[4mcdef", 3, ["ab\u{1b}[4mc\u{1b}[0m", "\u{1b}[4mdef\u{1b}[0m"])
+    row(
+        mut rows,
+        "\u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{1b}\\ text",
+        4,
+        ["\u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{1b}\\", "text"],
+    )
+    for r in rows {
+        expect_lines(r.0, wrap_lines(r.0, r.1), r.2)
+    }
+    Ok(())
+}
+
+// Texts for the wrap invariants.
+fn corpus() -> List[String] {
+    let mut c: List[String] = list.new()
+    list.push(mut c, string.from("The quick brown fox jumps over the lazy dog"))
+    list.push(
+        mut c,
+        string.from(
+            "\u{1b}[1;31mbold red\u{1b}[0m then plain, \u{1b}[4munderlined words\u{1b}[24m",
+        ),
+    )
+    list.push(mut c, string.from("日本語のテキストと English mixed 한국어 텍스트"))
+    list.push(mut c, string.from("e\u{301}t\u{e9} cafe\u{301} na\u{ef}ve 🦀🦀🦀 supercalifragilistic"))
+    list.push(mut c, string.from("  lead\nsecond   line  \n\nlast"))
+    c
+}
+
+/// bug: a line comes out wider than asked, a word or scalar is lost or duplicated, or a
+/// line ends in a space.
+/// oracle: invariants over widths 1 to 14: each line fits unless it is one scalar wider
+/// than the width; the non-space scalars of the lines, in order, are those of the text;
+/// no line's visible text ends in a space.
+@test
+fn wrap_invariants() -> Result[(), ()] {
+    for t in corpus() {
+        let mut want = string.new()
+        string.push_replaced(mut want, color_policy.strip_ansi(t), " ", "")
+        let mut want_flat = string.new()
+        string.push_replaced(mut want_flat, want, "\n", "")
+        for width in 1u64 .. 15 {
+            let lines = wrap_lines(t, width)
+            let mut got = string.new()
+            for line in lines {
+                let visible = color_policy.strip_ansi(line)
+                if term.width(visible) > width && string.scalar_count(visible) != 1 {
+                    term.differs("line too wide", line, t)
+                }
+                if string.ends_with(visible, " ") {
+                    term.differs("trailing space", line, t)
+                }
+                string.push_replaced(mut got, visible, " ", "")
+            }
+            if got != want_flat {
+                term.differs("scalars kept", got, want_flat)
+            }
+        }
+    }
+    Ok(())
+}
+
+/// bug: the cut lands a column off around a wide scalar or the ellipsis, drops a mark from
+/// its base, keeps text past the cut, or loses the escapes that close a style.
+/// oracle: hand-cut by UAX #11 widths; escapes past the cut are kept after the ellipsis.
+@test
+fn truncate_cases() -> Result[(), ()] {
+    let mut rows: List[(String, u64, String, String)] = list.new()
+    list.push(mut rows, ("hello world", 8, "…", "hello w…"))
+    list.push(mut rows, ("short", 10, "…", "short"))
+    list.push(mut rows, ("exact", 5, "…", "exact"))
+    list.push(mut rows, ("日本語", 4, "…", "日…"))
+    list.push(mut rows, ("日本語", 5, "…", "日本…"))
+    list.push(mut rows, ("\u{1b}[31mhello\u{1b}[0m", 3, "…", "\u{1b}[31mhe…\u{1b}[0m"))
+    list.push(mut rows, ("abc", 0, "…", ""))
+    list.push(mut rows, ("abcdef", 2, "...", "ab"))
+    list.push(mut rows, ("abcdef", 4, "...", "a..."))
+    list.push(mut rows, ("e\u{301}xyz", 2, "…", "e\u{301}…"))
+    for r in rows {
+        let got = truncate_visible(r.0, r.1, r.2)
+        if got != r.3 {
+            term.differs("truncate_visible", got, string.from(r.3))
+        }
+    }
+    for t in corpus() {
+        for width in 0u64 .. 13 {
+            let got = truncate_visible(t, width, "…")
+            if term.width(got) > width {
+                term.differs("truncated too wide", got, t)
+            }
+            let plain = truncate_visible(color_policy.strip_ansi(t), width, "…")
+            if color_policy.strip_ansi(got) != plain {
+                term.differs("truncate commutes with strip", color_policy.strip_ansi(got), plain)
+            }
+        }
+    }
+    Ok(())
+}
+
+/// bug: padding counts bytes or scalars instead of columns, or puts the odd column first.
+/// oracle: hand-counted columns (日 is 2 wide, escapes 0).
+@test
+fn padding() -> Result[(), ()] {
+    if pad_visible_left("日", 4) != "  日" || pad_visible_right("日", 4) != "日  " {
+        fail("pad a wide scalar")
+    }
+    if pad_visible_center("ab", 5) != " ab  " || pad_visible_center("ab", 6) != "  ab  " {
+        fail("centre")
+    }
+    if pad_visible_right("\u{1b}[1mx\u{1b}[0m", 3) != "\u{1b}[1mx\u{1b}[0m  " {
+        fail("pad styled text")
+    }
+    if pad_visible_left("abcdef", 3) != "abcdef" || pad_visible_center("", 0) != "" {
+        fail("pad to less than the text")
+    }
+    Ok(())
+}

@@ -37,15 +37,19 @@ pub fn char_width(c: char) -> u64 {
     }
 }
 
-// The byte just past the escape sequence starting at `at` (an ESC): a CSI ends at its final
-// byte (0x40 to 0x7E), an OSC at BEL or ST, and any other escape after one more scalar.
-fn escape_end(t: String, at: u64) -> u64 {
+// The byte just past the escape sequence starting at `at` (an ESC). ECMA-48 5.4 and
+// ECMA-35 section 13: a CSI ends at its final byte (0x40 to 0x7E); an OSC, DCS, SOS, PM or APC
+// string at ST (or BEL, as xterm accepts); an `nF` escape such as `ESC ( B` after its
+// intermediate bytes (0x20 to 0x2F) and final byte (0x30 to 0x7E); anything else after one
+// more scalar.
+pkg fn escape_end(t: String, at: u64) -> u64 {
     let b = string.as_bytes(t)
     let n = list.len(b)
     if at + 1 >= n {
         return n
     }
-    if b[at + 1] == b'[' {
+    let kind = b[at + 1]
+    if kind == b'[' {
         let mut i = at + 2
         while i < n {
             if b[i] >= 0x40 && b[i] <= 0x7e {
@@ -55,7 +59,7 @@ fn escape_end(t: String, at: u64) -> u64 {
         }
         return n
     }
-    if b[at + 1] == b']' {
+    if kind == b']' || kind == b'P' || kind == b'X' || kind == b'^' || kind == b'_' {
         let mut i = at + 2
         while i < n {
             if b[i] == 0x07 {
@@ -67,6 +71,16 @@ fn escape_end(t: String, at: u64) -> u64 {
             i += 1
         }
         return n
+    }
+    if kind >= 0x20 && kind <= 0x2f {
+        let mut i = at + 2
+        while i < n && b[i] >= 0x20 && b[i] <= 0x2f {
+            i += 1
+        }
+        if i < n && b[i] >= 0x30 && b[i] <= 0x7e {
+            return i + 1
+        }
+        return i
     }
     match string.next_scalar(t, at + 1) {
         Some((_, next)) => next,

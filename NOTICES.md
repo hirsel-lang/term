@@ -1,5 +1,21 @@
 # Third-party notices
 
+## Design references
+
+No code was copied from these projects. Their behaviour and tests informed edge cases in
+`wrap.hirsel`, `table.hirsel`, `tree.hirsel`, `box.hirsel` and `color_policy.hirsel`:
+
+- [textwrap](https://github.com/mgeisler/textwrap) (MIT): first-fit wrapping, dropping
+  trailing spaces at breaks, splitting over-long words, and skipping ANSI escapes in widths.
+- [comfy-table](https://github.com/Nukesor/comfy-table) (MIT): closing and reopening SGR
+  styles across the lines of a split cell, and the ASCII and Markdown table presets.
+- [Lip Gloss](https://github.com/charmbracelet/lipgloss) (MIT): border glyph sets and the
+  tree branch and indent guides.
+- [NO_COLOR](https://no-color.org/) and [CLICOLOR](https://bixense.com/clicolors/): the
+  colour policy's environment conventions.
+
+## Unicode
+
 `width.hirsel` contains data derived from Unicode's `EastAsianWidth.txt`
 for Unicode 18.0.0. The generator verifies the input's SHA-256 digest.
 [Unicode Character Database](https://www.unicode.org/Public/18.0.0/ucd/)

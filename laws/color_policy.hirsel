@@ -1,0 +1,92 @@
+// Texts mixing styles, hyperlinks, wide scalars and marks for the strip_ansi invariants.
+fn corpus() -> List[String] {
+    let mut c: List[String] = list.new()
+    list.push(mut c, string.from(""))
+    list.push(mut c, string.from("plain text"))
+    list.push(mut c, string.from("\u{1b}[1;31mred\u{1b}[0m and \u{1b}[4mline\u{1b}[24m"))
+    list.push(mut c, string.from("\u{1b}]8;;https://hirsel.ai\u{1b}\\link\u{1b}]8;;\u{1b}\\ after"))
+    list.push(mut c, string.from("\u{1b}]0;title\u{7}日本語 e\u{301}"))
+    list.push(mut c, string.from("\u{1b}(B\u{1b}[38;5;208m🦀 crab\u{1b}[m"))
+    list.push(mut c, string.from("tail\u{1b}[31"))
+    c
+}
+
+/// bug: a precedence slip lets NO_COLOR lose to CLICOLOR_FORCE, colours a dumb or unset
+/// TERM, treats an empty or `0` variable as set, or lets Auto override Always/Never.
+/// oracle: no-color.org (a non-empty NO_COLOR disables colour regardless of value),
+/// bixense.com/clicolors (CLICOLOR_FORCE other than 0 forces colour off a terminal), and
+/// terminfo's `dumb` having no colour capability.
+@test
+fn color_matrix() -> Result[(), ()] {
+    let mut rows: List[
+        (ColorChoice, bool, Option[String], Option[String], Option[String], bool),
+    ] = list.new()
+    list.push(mut rows, (Always, false, Some("1"), None, Some("dumb"), true))
+    list.push(mut rows, (Never, true, None, Some("1"), Some("xterm"), false))
+    list.push(mut rows, (Auto, true, None, None, Some("xterm-256color"), true))
+    list.push(mut rows, (Auto, false, None, None, Some("xterm"), false))
+    list.push(mut rows, (Auto, true, Some("1"), None, Some("xterm"), false))
+    list.push(mut rows, (Auto, true, Some("false"), None, Some("xterm"), false))
+    list.push(mut rows, (Auto, true, Some(""), None, Some("xterm"), true))
+    list.push(mut rows, (Auto, true, Some("1"), Some("1"), Some("xterm"), false))
+    list.push(mut rows, (Auto, false, None, Some("1"), None, true))
+    list.push(mut rows, (Auto, false, None, Some("1"), Some("dumb"), true))
+    list.push(mut rows, (Auto, false, None, Some("0"), Some("xterm"), false))
+    list.push(mut rows, (Auto, true, None, Some(""), Some("xterm"), true))
+    list.push(mut rows, (Auto, true, None, None, Some("dumb"), false))
+    list.push(mut rows, (Auto, true, None, None, Some(""), false))
+    list.push(mut rows, (Auto, true, None, None, None, false))
+    for i in 0 .. list.len(rows) {
+        let r = rows[i]
+        if resolve_color(r.0, r.1, r.2, r.3, r.4) != r.5 {
+            fail("color matrix row \(i)")
+        }
+    }
+    Ok(())
+}
+
+/// bug: an OSC terminated by ST or BEL, a two-scalar escape or an unterminated CSI leaks
+/// bytes, or a wide scalar or mark next to an escape is dropped.
+/// oracle: ECMA-48 5.4 (CSI ends at a final byte 0x40 to 0x7E) and 8.3.89 (OSC ends at ST);
+/// xterm ctlseqs (OSC may also end at BEL).
+@test
+fn strip_ansi_sequences() -> Result[(), ()] {
+    let mut rows: List[(String, String)] = list.new()
+    list.push(mut rows, ("\u{1b}[1;31mred\u{1b}[0m", "red"))
+    list.push(mut rows, ("\u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{1b}\\", "link"))
+    list.push(mut rows, ("\u{1b}]0;title\u{7}after", "after"))
+    list.push(mut rows, ("a\u{1b}(Bb", "ab"))
+    list.push(mut rows, ("ab\u{1b}[31", "ab"))
+    list.push(mut rows, ("日\u{1b}[4mé\u{301}", "日é\u{301}"))
+    list.push(mut rows, ("\u{1b}", ""))
+    for r in rows {
+        let got = strip_ansi(r.0)
+        if got != r.1 {
+            term.differs("strip_ansi", got, string.from(r.1))
+        }
+    }
+    Ok(())
+}
+
+/// bug: strip_ansi and width disagree on where an escape ends, strip_ansi is not
+/// idempotent, or it leaves an ESC behind.
+/// oracle: invariants: width(strip(t)) == width(t), strip(strip(t)) == strip(t), no ESC in
+/// strip(t), and strip(paint(x)) == x for escape-free x.
+@test
+fn strip_ansi_invariants() -> Result[(), ()] {
+    for t in corpus() {
+        let s = strip_ansi(t)
+        if visible_width(s) != visible_width(t) {
+            term.differs("width after strip", s, t)
+        }
+        if strip_ansi(s) != s || string.contains(s, "\u{1b}") {
+            term.differs("strip twice", strip_ansi(s), s)
+        }
+    }
+    let st = term.Style(fg: Some(BrightCyan), bold: true, dim: true, underline: true)
+    let x = "日本 e\u{301} 🦀"
+    if strip_ansi(term.paint(x, st, true)) != x {
+        fail("strip of paint")
+    }
+    Ok(())
+}

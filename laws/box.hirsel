@@ -1,0 +1,107 @@
+fn expect(what: String, got: String, want: String) {
+    if got != want {
+        term.differs(what, got, want)
+    }
+}
+
+/// bug: the panel is sized by bytes, a title overruns the corner or is not cut to a fixed
+/// width, a fixed width is not met, the body does not wrap to it, or a framed table's
+/// trailing newline adds an empty row.
+/// oracle: hand-drawn panels: width = widest line + 2 * padding + 2 borders; the top border
+/// is corner, `─ `, title, ` `, at least one `─`, corner.
+@test
+fn panels() -> Result[(), ()] {
+    let titled = Panel(frame: Rounded, title: Some("Title"), padding: 1, width: None)
+    expect(
+        "titled",
+        render("hello world\nsecond line", titled),
+        #|╭─ Title ─────╮
+        #|│ hello world │
+        #|│ second line │
+        #|╰─────────────╯
+        #|
+        ,
+    )
+    let fixed = Panel(frame: Ascii, title: Some("A long title"), padding: 1, width: Some(12))
+    expect(
+        "fixed width",
+        render("hello world this wraps", fixed),
+        #|+- A lon… -+
+        #|| hello    |
+        #|| world    |
+        #|| this     |
+        #|| wraps    |
+        #|+----------+
+        #|
+        ,
+    )
+    let wide = Panel(frame: Square, title: Some("Wide title"), padding: 1, width: None)
+    expect(
+        "title widens",
+        render("x", wide),
+        #|┌─ Wide title ─┐
+        #|│ x            │
+        #|└──────────────┘
+        #|
+        ,
+    )
+    let tiny = Panel(frame: Double, title: None, padding: 1, width: Some(1))
+    expect(
+        "narrowest",
+        render("abc", tiny),
+        #|╔═══╗
+        #|║ a ║
+        #|║ b ║
+        #|║ c ║
+        #|╚═══╝
+        #|
+        ,
+    )
+    let mut t = table.new(["a", "b"])
+    t.border = table.Plain
+    expect(
+        "framed table",
+        render(table.render(t), panel()),
+        #|╭──────╮
+        #|│ a  b │
+        #|╰──────╯
+        #|
+        ,
+    )
+    expect(
+        "empty",
+        render("", panel()),
+        #|╭──╮
+        #|│  │
+        #|╰──╯
+        #|
+        ,
+    )
+    Ok(())
+}
+
+/// bug: keys are padded by bytes, a value's later lines are not indented under its first,
+/// an empty value leaves trailing spaces, or a callout's blank line keeps a space.
+/// oracle: hand-laid rows: key column as wide as the widest key (名前 is 4), two spaces.
+@test
+fn summaries() -> Result[(), ()] {
+    expect(
+        "summary",
+        summary("Build", [("target", "x86"), ("status", "ok\nfine")], Heavy),
+        #|┏━ Build ━━━━━━┓
+        #|┃ target  x86  ┃
+        #|┃ status  ok   ┃
+        #|┃         fine ┃
+        #|┗━━━━━━━━━━━━━━┛
+        #|
+        ,
+    )
+    expect("key values", key_values([("名前", "x"), ("k", "")]), "名前  x\nk\n")
+    expect(
+        "callout",
+        callout("Note", "Body text.\n\nmore", Heavy),
+        "┃ Note\n┃ Body text.\n┃\n┃ more\n",
+    )
+    expect("untitled callout", callout("", "x\n", Ascii), "| x\n")
+    Ok(())
+}

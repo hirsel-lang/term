@@ -2,7 +2,8 @@
 //!
 //! Applies 16-color ANSI SGR formatting (`Color`, `Style`, `paint`), strips
 //! unsafe terminal control sequences (`sanitize`), and measures Unicode display
-//! column widths (`char_width`, `width`).
+//! column widths (`char_width`, `width`). The `color_policy`, `wrap`, `table`, `tree`
+//! and `box` modules decide on colour and lay out wrapped text, tables, trees and panels.
 
 /// The 16 named terminal colours.
 pub type Color: key =

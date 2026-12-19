@@ -1,0 +1,280 @@
+//! Aligned terminal tables with ANSI-aware column widths.
+//!
+//! Build a `Table` with `new` and `add_row` (or as a record), then `render` it. Columns are
+//! as wide as their widest cell line, capped by `max_width`; a wider cell wraps or is cut
+//! with `…`. Cells may hold styled text and `\n`. Rows shorter than the widest row get empty
+//! cells. Cells are printed as given: pass foreign text through `term.sanitize` first.
+
+/// Where a cell's text sits in its column.
+pub type Align: key = Left | Right | Center
+
+/// How the table is drawn.
+///
+/// - `Plain`: columns two spaces apart, no lines.
+/// - `Compact`: `Plain` with a `─` rule under the header.
+/// - `Ascii`: `+`, `-` and `|` around and between cells.
+/// - `Rounded`: box-drawing lines with rounded corners.
+/// - `Markdown`: a GitHub-flavoured Markdown pipe table.
+pub type Border: key = Plain | Compact | Ascii | Rounded | Markdown
+
+/// What happens to a cell line wider than `max_width`: `Wrap` breaks it at spaces (or
+/// inside a word too long for the column), `Truncate` cuts it and ends it with `…`.
+pub type Overflow: key = Wrap | Truncate
+
+/// A table. `aligns[i]` aligns column `i` (`Left` past its end). `max_width`, when set,
+/// caps every column's text width (0 counts as 1).
+pub type Table {
+    headers: List[String],
+    aligns: List[Align],
+    rows: List[List[String]],
+    border: Border,
+    max_width: Option[u64],
+    overflow: Overflow
+}
+
+/// An empty table with these headers (none for a headerless table): left-aligned,
+/// `Rounded`, no width cap, wrapping.
+pub fn new(take headers: List[String]) -> Table {
+    Table(
+        headers: take headers,
+        aligns: list.new(),
+        rows: list.new(),
+        border: Rounded,
+        max_width: None,
+        overflow: Wrap,
+    )
+}
+
+/// Appends a row.
+pub fn add_row(mut t: Table, take cells: List[String]) {
+    list.push(mut t.rows, take cells)
+}
+
+// Markdown cells: a pipe is escaped and a newline becomes <br>.
+fn markdown_cell(text: String) -> String {
+    let mut piped = string.with_capacity(string.byte_len(text))
+    string.push_replaced(mut piped, text, "|", "\\|")
+    let mut out = string.with_capacity(string.byte_len(piped))
+    string.push_replaced(mut out, piped, "\n", "<br>")
+    out
+}
+
+// The display lines of one cell.
+fn cell_lines(text: String, t: Table, cap: Option[u64]) -> List[String] {
+    if t.border == Markdown {
+        let one = markdown_cell(text)
+        let mut lines: List[String] = list.new()
+        match cap {
+            Some(w) => list.push(mut lines, wrap.truncate_visible(one, w, "…")),
+            None => list.push(mut lines, take one),
+        }
+        return lines
+    }
+    match cap {
+        None => wrap.split_lines(text),
+        Some(w) => match t.overflow {
+            Wrap => wrap.wrap_lines(text, w),
+            Truncate => {
+                let mut lines: List[String] = list.new()
+                for line in wrap.split_lines(text) {
+                    list.push(mut lines, wrap.truncate_visible(line, w, "…"))
+                }
+                lines
+            },
+        },
+    }
+}
+
+// One row's cells as lines, `columns` of them.
+fn row_lines(cells: List[String], columns: u64, t: Table, cap: Option[u64]) -> List[List[String]] {
+    let mut out: List[List[String]] = list.with_capacity(columns)
+    for i in 0 .. columns {
+        if i < list.len(cells) {
+            list.push(mut out, cell_lines(cells[i], t, cap))
+        } else {
+            list.push(mut out, cell_lines("", t, cap))
+        }
+    }
+    out
+}
+
+fn align_of(t: Table, i: u64) -> Align {
+    if i < list.len(t.aligns) {
+        t.aligns[i]
+    } else {
+        Left
+    }
+}
+
+fn push_aligned(mut out: String, text: String, width: u64, a: Align) {
+    match a {
+        Left => string.push(mut out, wrap.pad_visible_right(text, width)),
+        Right => string.push(mut out, wrap.pad_visible_left(text, width)),
+        Center => string.push(mut out, wrap.pad_visible_center(text, width)),
+    }
+}
+
+// A horizontal line: `left`, then `fill` over each column and its one-space margins, with
+// `cross` between columns, then `right`.
+fn rule(
+    mut out: String,
+    widths: List[u64],
+    left: String,
+    fill: String,
+    cross: String,
+    right: String,
+) {
+    string.push(mut out, left)
+    for i in 0 .. list.len(widths) {
+        if i > 0 {
+            string.push(mut out, cross)
+        }
+        string.push_repeat(mut out, fill, widths[i] + 2)
+    }
+    string.push(mut out, right)
+    string.push(mut out, "\n")
+}
+
+// The rule under a Compact table's header: `─` under each column, two spaces apart.
+fn compact_rule(mut out: String, widths: List[u64]) {
+    for i in 0 .. list.len(widths) {
+        if i > 0 {
+            string.push(mut out, "  ")
+        }
+        string.push_repeat(mut out, "─", widths[i])
+    }
+    wrap.trim_end_spaces(mut out)
+    string.push(mut out, "\n")
+}
+
+// The Markdown delimiter row: `---`, `--:` or `:-:` filling each column.
+fn markdown_rule(mut out: String, widths: List[u64], t: Table) {
+    string.push(mut out, "|")
+    for i in 0 .. list.len(widths) {
+        let w = widths[i]
+        string.push(mut out, " ")
+        match align_of(t, i) {
+            Left => string.push_repeat(mut out, "-", w),
+            Right => {
+                string.push_repeat(mut out, "-", w - 1)
+                string.push(mut out, ":")
+            },
+            Center => {
+                string.push(mut out, ":")
+                string.push_repeat(mut out, "-", w - 2)
+                string.push(mut out, ":")
+            },
+        }
+        string.push(mut out, " |")
+    }
+    string.push(mut out, "\n")
+}
+
+fn push_row(mut out: String, cells: List[List[String]], widths: List[u64], t: Table) {
+    let (left, sep, right) = match t.border {
+        Plain => ("", "  ", ""),
+        Compact => ("", "  ", ""),
+        Ascii => ("| ", " | ", " |"),
+        Markdown => ("| ", " | ", " |"),
+        Rounded => ("│ ", " │ ", " │"),
+    }
+    let mut height: u64 = 1
+    for c in cells {
+        if list.len(c) > height {
+            height = list.len(c)
+        }
+    }
+    for k in 0 .. height {
+        let mut line = string.new()
+        string.push(mut line, left)
+        for i in 0 .. list.len(cells) {
+            if i > 0 {
+                string.push(mut line, sep)
+            }
+            if k < list.len(cells[i]) {
+                push_aligned(mut line, cells[i][k], widths[i], align_of(t, i))
+            } else {
+                push_aligned(mut line, "", widths[i], align_of(t, i))
+            }
+        }
+        string.push(mut line, right)
+        wrap.trim_end_spaces(mut line)
+        string.push(mut out, line)
+        string.push(mut out, "\n")
+    }
+}
+
+/// The table drawn as lines, each ending in `\n`; empty when it has no columns. A Markdown
+/// table always has a header row (blank without headers), escapes `|` and turns `\n` into
+/// `<br>`, and cuts rather than wraps cells wider than `max_width`. No line ends in a space.
+pub fn render(t: Table) -> String {
+    let mut columns = list.len(t.headers)
+    for r in t.rows {
+        if list.len(r) > columns {
+            columns = list.len(r)
+        }
+    }
+    if columns == 0 {
+        return string.new()
+    }
+    let cap: Option[u64] = match t.max_width {
+        Some(w) => Some(
+            if w == 0 {
+                1
+            } else {
+                w
+            },
+        ),
+        None => None,
+    }
+    let header = list.len(t.headers) > 0 || t.border == Markdown
+    let mut grid: List[List[List[String]]] = list.with_capacity(list.len(t.rows) + 1)
+    if header {
+        list.push(mut grid, row_lines(t.headers, columns, t, cap))
+    }
+    for r in t.rows {
+        list.push(mut grid, row_lines(r, columns, t, cap))
+    }
+    let floor: u64 = if t.border == Markdown {
+        3
+    } else {
+        0
+    }
+    let mut widths: List[u64] = list.with_capacity(columns)
+    for i in 0 .. columns {
+        let mut w = floor
+        for cells in grid {
+            for line in cells[i] {
+                let lw = term.width(line)
+                if lw > w {
+                    w = lw
+                }
+            }
+        }
+        list.push(mut widths, w)
+    }
+    let mut out = string.new()
+    match t.border {
+        Ascii => rule(mut out, widths, "+", "-", "+", "+"),
+        Rounded => rule(mut out, widths, "╭", "─", "┬", "╮"),
+        _ => {},
+    }
+    for g in 0 .. list.len(grid) {
+        push_row(mut out, grid[g], widths, t)
+        if header && g == 0 {
+            match t.border {
+                Plain => {},
+                Compact => compact_rule(mut out, widths),
+                Ascii => rule(mut out, widths, "+", "-", "+", "+"),
+                Rounded => rule(mut out, widths, "├", "─", "┼", "┤"),
+                Markdown => markdown_rule(mut out, widths, t),
+            }
+        }
+    }
+    match t.border {
+        Ascii => rule(mut out, widths, "+", "-", "+", "+"),
+        Rounded => rule(mut out, widths, "╰", "─", "┴", "╯"),
+        _ => {},
+    }
+    out
+}

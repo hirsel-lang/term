@@ -1,0 +1,60 @@
+fn expect(what: String, got: String, want: String) {
+    if got != want {
+        term.differs(what, got, want)
+    }
+}
+
+/// bug: a last child gets a tee, a finished branch keeps its vertical guide, a label's
+/// later lines lose the guide or the indent, an empty label leaves trailing spaces, or a
+/// label's style colours the guides.
+/// oracle: hand-drawn trees in the style of tree(1): `├── ` before every child but the
+/// last, `└── ` before the last, `│   ` under a branch with siblings still to come.
+@test
+fn tree_guides() -> Result[(), ()] {
+    let t = node("root\nsecond", [node("a\nmore", [leaf("b")]), leaf("c")])
+    expect(
+        "unicode",
+        render(t, Unicode),
+        #|root
+        #|second
+        #|├── a
+        #|│   more
+        #|│   └── b
+        #|└── c
+        #|
+        ,
+    )
+    expect(
+        "ascii",
+        render(t, Ascii),
+        #|root
+        #|second
+        #||-- a
+        #||   more
+        #||   \-- b
+        #|\-- c
+        #|
+        ,
+    )
+    let deep = node("r", [leaf(""), node("last", [leaf("deep\nlines"), leaf("")])])
+    expect(
+        "deep",
+        render(deep, Unicode),
+        #|r
+        #|├──
+        #|└── last
+        #|    ├── deep
+        #|    │   lines
+        #|    └──
+        #|
+        ,
+    )
+    let styled = node("r", [leaf("\u{1b}[1mx\ny\u{1b}[0m")])
+    expect(
+        "styled label",
+        render(styled, Unicode),
+        "r\n└── \u{1b}[1mx\u{1b}[0m\n    \u{1b}[1my\u{1b}[0m\n",
+    )
+    expect("single", render(leaf("alone"), Ascii), "alone\n")
+    Ok(())
+}

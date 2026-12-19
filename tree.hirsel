@@ -1,0 +1,80 @@
+//! Hierarchical trees drawn with guide lines.
+//!
+//! ```text
+//! root          root
+//! ├── a         |-- a
+//! │   └── b     |   \-- b
+//! └── c         \-- c
+//! ```
+
+/// The guide glyphs: `Unicode` box drawing (`├── `, `└── `, `│   `) or `Ascii` (`|-- `,
+/// `\-- `, `|   `).
+pub type Guides: key = Unicode | Ascii
+
+/// A node: its label (which may hold `\n` and styled text) and its children in order.
+pub type TreeNode {
+    label: String,
+    children: List[TreeNode]
+}
+
+/// A node without children.
+pub fn leaf(label: String) -> TreeNode {
+    TreeNode(label: string.from(label), children: list.new())
+}
+
+/// A node with these children.
+pub fn node(label: String, take children: List[TreeNode]) -> TreeNode {
+    TreeNode(label: string.from(label), children: take children)
+}
+
+// Writes a label's lines: the first after `first`, the others after `rest`.
+fn push_label(mut out: String, first: String, rest: String, label: String) {
+    let lines = wrap.split_lines(label)
+    for k in 0 .. list.len(lines) {
+        let mut line = if k == 0 {
+            string.from(first)
+        } else {
+            string.from(rest)
+        }
+        string.push(mut line, lines[k])
+        wrap.trim_end_spaces(mut line)
+        string.push(mut out, line)
+        string.push(mut out, "\n")
+    }
+}
+
+fn walk(mut out: String, n: TreeNode, prefix: String, g: Guides) {
+    let count = list.len(n.children)
+    for i in 0 .. count {
+        let last = i + 1 == count
+        let (branch, guide) = match g {
+            Unicode => if last {
+                ("└── ", "    ")
+            } else {
+                ("├── ", "│   ")
+            },
+            Ascii => if last {
+                ("\\-- ", "    ")
+            } else {
+                ("|-- ", "|   ")
+            },
+        }
+        let mut first = string.from(prefix)
+        string.push(mut first, branch)
+        let mut rest = string.from(prefix)
+        string.push(mut rest, guide)
+        push_label(mut out, first, rest, n.children[i].label)
+        walk(mut out, n.children[i], rest, g)
+    }
+}
+
+/// The tree drawn as lines, each ending in `\n`. The root's label starts at column 0 and
+/// each child sits under its parent behind a branch guide. A label's later lines line up
+/// with its first, behind the guide that continues to the node's next sibling. No line ends
+/// in a space.
+pub fn render(root: TreeNode, guides: Guides) -> String {
+    let mut out = string.new()
+    push_label(mut out, "", "", root.label)
+    walk(mut out, root, "", guides)
+    out
+}
