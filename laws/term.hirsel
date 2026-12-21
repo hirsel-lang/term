@@ -56,7 +56,7 @@ fn sanitize_controls() -> Result[(), ()] {
 @test
 fn display_width() -> Result[(), ()] {
     if WIDE_VERSION != char.UNICODE_VERSION {
-        fail("the wide table is for another Unicode version: run tools/width_table.py")
+        fail("the wide table is for another Unicode version: run tools/width_table")
     }
     let mut rows: List[(char, u64)] = list.new()
     list.push(mut rows, ('a', 1))

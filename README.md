@@ -55,5 +55,7 @@ term.table.add_row(mut t, ["term", "1.1.0"])
 let out = term.box.render(term.table.render(t), term.box.panel())
 ```
 
-Width uses the pinned Unicode 18.0 East Asian Width table in `width.hirsel`. Regenerate it with
-`tools/width_table.py`. The table's Unicode version must match `std.char.UNICODE_VERSION`.
+Width uses the pinned Unicode 18.0 East Asian Width table in `width.hirsel`. Regenerate it from a
+directory `DIR` under the repository holding `EastAsianWidth.txt` with
+`cd tools/width_table && hirsel run . --frozen -- --write DIR` (`--check` verifies it). The table's
+Unicode version must match `std.char.UNICODE_VERSION`.
