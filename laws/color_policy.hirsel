@@ -8,6 +8,7 @@ fn corpus() -> List[String] {
     list.push(mut c, string.from("\u{1b}]0;title\u{7}日本語 e\u{301}"))
     list.push(mut c, string.from("\u{1b}(B\u{1b}[38;5;208m🦀 crab\u{1b}[m"))
     list.push(mut c, string.from("tail\u{1b}[31"))
+    list.push(mut c, string.from("\u{1b}\u{1b}]x\u{1b}[3\u{1b}(\u{9b}1m\u{9d}y\u{1b}\u{9c}z"))
     c
 }
 
@@ -46,9 +47,11 @@ fn color_matrix() -> Result[(), ()] {
 }
 
 /// bug: an OSC terminated by ST or BEL, a two-scalar escape or an unterminated CSI leaks
-/// bytes, or a wide scalar or mark next to an escape is dropped.
+/// bytes, or a wide scalar or mark next to an escape is dropped, or a sequence cut
+/// short by the next one, or in its C1 form, leaves text a terminal would act on or hide.
 /// oracle: ECMA-48 5.4 (CSI ends at a final byte 0x40 to 0x7E) and 8.3.89 (OSC ends at ST);
-/// xterm ctlseqs (OSC may also end at BEL).
+/// xterm ctlseqs (OSC may also end at BEL; C1 controls in UTF-8); the DEC VT500 state
+/// table (vt100.net/emu/dec_ansi_parser): ESC, CAN and SUB leave any sequence.
 @test
 fn strip_ansi_sequences() -> Result[(), ()] {
     let mut rows: List[(String, String)] = list.new()
@@ -59,6 +62,13 @@ fn strip_ansi_sequences() -> Result[(), ()] {
     list.push(mut rows, ("ab\u{1b}[31", "ab"))
     list.push(mut rows, ("日\u{1b}[4mé\u{301}", "日é\u{301}"))
     list.push(mut rows, ("\u{1b}", ""))
+    list.push(mut rows, ("a\u{1b}[31\u{1b}[0mb", "ab"))
+    list.push(mut rows, ("a\u{1b}\u{1b}[31mb", "ab"))
+    list.push(mut rows, ("a\u{1b}]0;t\u{1b}[31mb", "ab"))
+    list.push(mut rows, ("a\u{1b}(\u{1b}[31mb", "ab"))
+    list.push(mut rows, ("a\u{1b}[31\u{18}b\u{1b}]0;t\u{1a}c", "abc"))
+    list.push(mut rows, ("a\u{9b}31mb\u{9d}0;t\u{9c}c\u{90}q\u{1b}\\d", "abcd"))
+    list.push(mut rows, ("a\u{1b}\nb", "a\nb"))
     for r in rows {
         let got = strip_ansi(r.0)
         if got != r.1 {

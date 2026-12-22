@@ -52,9 +52,12 @@ fn wrap_plain() -> Result[(), ()] {
 }
 
 /// bug: a style open at a break bleeds into what follows the line (a border, the next
-/// line) or is lost on the next line; a reset or a `38;5;0` palette colour is misread.
+/// line) or is lost on the next line; a reset or a `38;5;0` palette colour is misread, or
+/// every colour change so far is replayed on each line, so wrapping n of them takes n * n bytes.
 /// oracle: ECMA-48 8.3.117 (SGR 0 or an empty parameter resets; parameters apply left to
-/// right) and the xterm 38;5;n form, hand-applied to each line.
+/// right) and the xterm 38;5;n form, hand-applied to each line; 39 is the default colour,
+/// 24 and xterm's 4:0 no underline. A line needs at most one colour (5 bytes) and a reset (4)
+/// around its own 12 bytes.
 @test
 fn wrap_styles() -> Result[(), ()] {
     let mut rows: List[(String, u64, List[String])] = list.new()
@@ -92,8 +95,24 @@ fn wrap_styles() -> Result[(), ()] {
         4,
         ["\u{1b}]8;;https://x\u{1b}\\link\u{1b}]8;;\u{1b}\\", "text"],
     )
+    row(mut rows, "\u{1b}[31mab\u{1b}[39m cd", 2, ["\u{1b}[31mab\u{1b}[39m", "cd"])
+    row(
+        mut rows,
+        "\u{1b}[1;4mab\u{1b}[24m cd",
+        2,
+        ["\u{1b}[1;4mab\u{1b}[24m\u{1b}[0m", "\u{1b}[1;4m\u{1b}[24mcd\u{1b}[0m"],
+    )
+    row(mut rows, "\u{1b}[4:3mab\u{1b}[4:0m cd", 2, ["\u{1b}[4:3mab\u{1b}[4:0m", "cd"])
+    row(mut rows, "\u{9b}31mab cd", 2, ["\u{9b}31mab\u{1b}[0m", "\u{9b}31mcd\u{1b}[0m"])
     for r in rows {
         expect_lines(r.0, wrap_lines(r.0, r.1), r.2)
+    }
+    let mut switches = string.new()
+    for _ in 0u64 .. 2000 {
+        string.push(mut switches, "\u{1b}[32ma\u{1b}[31mb ")
+    }
+    if string.byte_len(wrap_text(switches, 2)) > 3 * string.byte_len(switches) {
+        fail("a line replays colours that later ones replaced")
     }
     Ok(())
 }

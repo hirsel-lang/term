@@ -55,7 +55,7 @@ pub fn strip_ansi(text: String) -> String {
     let mut out = string.with_capacity(string.byte_len(text))
     let mut at: u64 = 0
     while let Some((c, next)) = string.next_scalar(text, at) {
-        if c == '\u{1b}' {
+        if term.is_escape(c) {
             at = term.escape_end(text, at)
         } else {
             string.push_char(mut out, c)

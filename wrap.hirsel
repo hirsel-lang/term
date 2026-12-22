@@ -11,32 +11,111 @@ pub const RESET: String = "\u{1b}[0m"
 // Wide enough that no line wraps.
 const UNBOUNDED: u64 = 1099511627776
 
-// How an escape sequence changes the SGR state: None when it is not SGR, else whether it
-// resets and whether it sets an attribute after its last reset. An empty parameter or a 0
-// resets (ECMA-48 8.3.117); the 5;n and 2;r;g;b arguments of 38, 48 and 58 are skipped so
-// `38;5;0` (palette black) is not taken for a reset.
-fn sgr_effect(seq: String) -> Option[(bool, bool)] {
+// The attributes one SGR sequence changes, one bit each: `touched` holds those it sets or
+// clears and `on` those it leaves set.
+type Sgr: plain {
+    touched: u32,
+    on: u32
+}
+
+// A sequence replayed at the start of a line.
+type Open {
+    sgr: Sgr,
+    text: String
+}
+
+const ALL: u32 = 0xffffffff
+
+const BOLD: u32 = 1
+
+const DIM: u32 = 2
+
+const UNDERLINE: u32 = 4
+
+const FOREGROUND: u32 = 8
+
+const BACKGROUND: u32 = 16
+
+const UNDERLINE_COLOUR: u32 = 32
+
+// The attribute SGR parameter `p` changes and whether it sets it, after ECMA-48 8.3.117 and
+// xterm's 58, 59, 90 to 97 and 100 to 107. An unknown parameter counts as setting one of its own.
+fn attribute(p: u64) -> (u32, bool) {
+    match p {
+        0 => (ALL, false),
+        1 => (BOLD, true),
+        2 => (DIM, true),
+        22 => (BOLD | DIM, false),
+        3 | 20 => (64, true),
+        23 => (64, false),
+        4 | 21 => (UNDERLINE, true),
+        24 => (UNDERLINE, false),
+        5 | 6 => (128, true),
+        25 => (128, false),
+        7 => (256, true),
+        27 => (256, false),
+        8 => (512, true),
+        28 => (512, false),
+        9 => (1024, true),
+        29 => (1024, false),
+        10 => (2048, false),
+        26 => (4096, true),
+        50 => (4096, false),
+        39 => (FOREGROUND, false),
+        49 => (BACKGROUND, false),
+        58 => (UNDERLINE_COLOUR, true),
+        59 => (UNDERLINE_COLOUR, false),
+        51 | 52 => (8192, true),
+        54 => (8192, false),
+        53 => (16384, true),
+        55 => (16384, false),
+        65 => (32768, false),
+        73 | 74 => (65536, true),
+        75 => (65536, false),
+        _ => if (p >= 30 && p <= 38) || (p >= 90 && p <= 97) {
+            (FOREGROUND, true)
+        } else if (p >= 40 && p <= 48) || (p >= 100 && p <= 107) {
+            (BACKGROUND, true)
+        } else if p >= 11 && p <= 19 {
+            (2048, true)
+        } else if p >= 60 && p <= 64 {
+            (32768, true)
+        } else {
+            (131072, true)
+        },
+    }
+}
+
+// What the escape sequence `seq` does to the SGR state: None when it is not SGR. An empty
+// parameter is a 0. The 5;n and 2;r;g;b arguments of 38, 48 and 58 are skipped so `38;5;0`
+// (palette black) is not taken for a reset; after a colon come a parameter's own arguments,
+// where `4:0` is no underline.
+fn sgr_effect(seq: String) -> Option[Sgr] {
     let b = string.as_bytes(seq)
     let n = list.len(b)
-    if n < 3 || b[1] != b'[' || b[n - 1] != b'm' {
+    // Both CSI forms, `ESC [` and U+009B, are two bytes.
+    if n < 3 || (b[1] != b'[' && b[1] != 0x9b) || b[n - 1] != b'm' {
         return None
     }
     let end = n - 1
-    let mut resets = false
-    let mut sets = false
+    let mut effect = Sgr(touched: 0, on: 0)
     let mut skip: u64 = 0
     let mut extended = false
     let mut i: u64 = 2
     loop {
         let mut value: u64 = 0
-        let mut colon = false
+        let mut argument: u64 = 0
+        let mut colons: u64 = 0
         while i < end && b[i] != b';' {
             let d = b[i]
             if d == b':' {
-                colon = true
+                colons += 1
             } else if d >= b'0' && d <= b'9' {
-                if value < 1000 {
-                    value = value * 10 + int.widen(d - b'0')
+                let digit: u64 = int.widen(d - b'0')
+                if colons == 0 && value < 1000 {
+                    value = value * 10 + digit
+                } else if colons == 1 && argument < 1000 {
+                    argument = argument * 10 + digit
                 }
             } else {
                 return None
@@ -52,38 +131,65 @@ fn sgr_effect(seq: String) -> Option[(bool, bool)] {
             } else if value == 2 {
                 skip = 3
             }
-        } else if !colon && value == 0 {
-            resets = true
-            sets = false
         } else {
-            sets = true
-            extended = !colon && (value == 38 || value == 48 || value == 58)
+            let (bits, sets) = if colons > 0 && value == 4 && argument == 0 {
+                (UNDERLINE, false)
+            } else {
+                attribute(value)
+            }
+            effect.touched = effect.touched | bits
+            effect.on = if sets {
+                effect.on | bits
+            } else {
+                effect.on & (ALL ^ bits)
+            }
+            extended = colons == 0 && (value == 38 || value == 48 || value == 58)
         }
         if i >= end {
             break
         }
         i += 1
     }
-    Some((resets, sets))
+    Some(effect)
 }
 
-// Applies the SGR sequences of `line` to `active`, the sequences that replay the open style.
-fn track(mut active: String, line: String) {
+// Keeps in `open` only the sequences that still decide an attribute, so it never holds more
+// than one for each attribute however long the text is.
+fn prune(mut open: List[Open]) {
+    let mut later: u32 = 0
+    let mut decides: List[u32] = list.new()
+    for i in 0 .. list.len(open) {
+        let e = open[list.len(open) - 1 - i].sgr
+        list.push(mut decides, e.touched & (ALL ^ later))
+        later = later | e.touched
+    }
+    let mut on: u32 = 0
+    let mut at: u64 = 0
+    for i in 0 .. list.len(decides) {
+        let own = decides[list.len(decides) - 1 - i]
+        let e = open[at].sgr
+        if own & (e.on | on) == 0 {
+            let _ = list.remove(mut open, at)
+        } else {
+            on = (on & (ALL ^ e.touched)) | e.on
+            at += 1
+        }
+    }
+}
+
+// Applies the SGR sequences of `line` to `open`, the sequences that replay the open style.
+fn track(mut open: List[Open], line: String) {
     let mut at: u64 = 0
     while let Some((c, next)) = string.next_scalar(line, at) {
-        if c != '\u{1b}' {
+        if !term.is_escape(c) {
             at = next
             continue
         }
         let end = term.escape_end(line, at)
         let seq = string.slice(line, at, end)
-        if let Some((resets, sets)) = sgr_effect(seq) {
-            if resets {
-                string.clear(mut active)
-            }
-            if sets {
-                string.push(mut active, seq)
-            }
+        if let Some(sgr) = sgr_effect(seq) {
+            list.push(mut open, Open(sgr, text: string.from(seq)))
+            prune(mut open)
         }
         at = end
     }
@@ -93,13 +199,15 @@ fn track(mut active: String, line: String) {
 // open style at its end.
 fn close_styles(lines: List[String]) -> List[String] {
     let mut out: List[String] = list.with_capacity(list.len(lines))
-    let mut active = string.new()
+    let mut open: List[Open] = list.new()
     for line in lines {
-        let mut text = string.with_capacity(string.byte_len(active) + string.byte_len(line))
-        string.push(mut text, active)
+        let mut text = string.with_capacity(string.byte_len(line))
+        for e in open {
+            string.push(mut text, e.text)
+        }
         string.push(mut text, line)
-        track(mut active, line)
-        if !string.is_empty(active) {
+        track(mut open, line)
+        if list.len(open) > 0 {
             string.push(mut text, RESET)
         }
         list.push(mut out, take text)
@@ -137,7 +245,7 @@ fn break_word(mut b: Builder, word: String) {
     let mut pending = string.new()
     let mut at: u64 = 0
     while let Some((c, next)) = string.next_scalar(word, at) {
-        if c == '\u{1b}' {
+        if term.is_escape(c) {
             let end = term.escape_end(word, at)
             string.push(mut pending, string.slice(word, at, end))
             at = end
@@ -204,7 +312,7 @@ fn wrap_line(mut b: Builder, line: String) {
     let mut in_word = false
     let mut at: u64 = 0
     while let Some((c, next)) = string.next_scalar(line, at) {
-        if c == '\u{1b}' {
+        if term.is_escape(c) {
             let end = term.escape_end(line, at)
             if !in_word {
                 string.push(mut gap, string.slice(line, at, end))
@@ -324,7 +432,7 @@ pub fn truncate_visible(text: String, width: u64, ellipsis: String) -> String {
     let mut cut = false
     let mut at: u64 = 0
     while let Some((c, next)) = string.next_scalar(text, at) {
-        if c == '\u{1b}' {
+        if term.is_escape(c) {
             let end = term.escape_end(text, at)
             string.push(mut out, string.slice(text, at, end))
             at = end
