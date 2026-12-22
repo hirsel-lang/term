@@ -18,6 +18,25 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@bf44d0a19ff846c0a2dfbd813923d78e57371560
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@de81aaf202f6e4f8bf4fd2fd3b3295b92bf8b273
     with:
+      required: |-
+        hirsel.ai/term@1/box/panels
+        hirsel.ai/term@1/box/summaries
+        hirsel.ai/term@1/color_policy/color_matrix
+        hirsel.ai/term@1/color_policy/strip_ansi_invariants
+        hirsel.ai/term@1/color_policy/strip_ansi_sequences
+        hirsel.ai/term@1/table/table_ascii_styled
+        hirsel.ai/term@1/table/table_borders
+        hirsel.ai/term@1/table/table_markdown
+        hirsel.ai/term@1/table/table_max_width
+        hirsel.ai/term@1/term/display_width
+        hirsel.ai/term@1/term/sanitize_controls
+        hirsel.ai/term@1/term/sgr_styles
+        hirsel.ai/term@1/tree/tree_guides
+        hirsel.ai/term@1/wrap/padding
+        hirsel.ai/term@1/wrap/truncate_cases
+        hirsel.ai/term@1/wrap/wrap_invariants
+        hirsel.ai/term@1/wrap/wrap_plain
+        hirsel.ai/term@1/wrap/wrap_styles
       floors: '{".": 18}'
