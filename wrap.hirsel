@@ -156,69 +156,155 @@ fn sgr_effect(seq: String) -> Option[Sgr] {
 // Keeps in `open` only the sequences that still decide an attribute, so it never holds more
 // than one for each attribute however long the text is.
 fn prune(mut open: List[Open]) {
-    let mut later: u32 = 0
-    let mut decides: List[u32] = list.new()
-    for i in 0 .. list.len(open) {
-        let e = open[list.len(open) - 1 - i].sgr
-        list.push(mut decides, e.touched & (ALL ^ later))
-        later = later | e.touched
+    let n = list.len(open)
+    if n == 0 {
+        return
     }
-    let mut on: u32 = 0
-    let mut at: u64 = 0
-    for i in 0 .. list.len(decides) {
-        let own = decides[list.len(decides) - 1 - i]
-        let e = open[at].sgr
-        if own & (e.on | on) == 0 {
-            let _ = list.remove(mut open, at)
-        } else {
-            on = (on & (ALL ^ e.touched)) | e.on
-            at += 1
+    let mut later: u32 = 0
+    if n <= 64 {
+        let mut decides: Inline[u32, 64] = [0; 64]
+        let mut i = n
+        while i > 0 {
+            i -= 1
+            let e = open[i].sgr
+            decides[i] = e.touched & (ALL ^ later)
+            later = later | e.touched
         }
+        let mut on: u32 = 0
+        let mut write: u64 = 0
+        for read in 0 .. n {
+            let own = decides[read]
+            let e = open[read].sgr
+            if own & (e.on | on) != 0 {
+                on = (on & (ALL ^ e.touched)) | e.on
+                if write != read {
+                    list.swap(mut open, write, read)
+                }
+                write += 1
+            }
+        }
+        list.truncate(mut open, write)
+    } else {
+        let mut decides: List[u32] = list.with_capacity(n)
+        list.fill(mut decides, n, 0)
+        let mut i = n
+        while i > 0 {
+            i -= 1
+            let e = open[i].sgr
+            decides[i] = e.touched & (ALL ^ later)
+            later = later | e.touched
+        }
+        let mut on: u32 = 0
+        let mut write: u64 = 0
+        for read in 0 .. n {
+            let own = decides[read]
+            let e = open[read].sgr
+            if own & (e.on | on) != 0 {
+                on = (on & (ALL ^ e.touched)) | e.on
+                if write != read {
+                    list.swap(mut open, write, read)
+                }
+                write += 1
+            }
+        }
+        list.truncate(mut open, write)
     }
 }
 
-// Applies the SGR sequences of `line` to `open`, the sequences that replay the open style.
-fn track(mut open: List[Open], line: String) {
-    let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(line, at) {
-        if !term.is_escape(c) {
-            at = next
-            continue
+fn is_c1_escape_second(b1: u8) -> bool {
+    b1 == 0x90 || b1 == 0x98 || b1 == 0x9b || (b1 >= 0x9d && b1 <= 0x9f)
+}
+
+fn find_escape(b: Bytes, start: u64, end: u64) -> Option[u64] {
+    let mut at = start
+    while let Some(pos) = std.list.find_byte2(b, at, end, 0x1b, 0xc2) {
+        if b[pos] == 0x1b {
+            return Some(pos)
         }
-        let end = term.escape_end(line, at)
-        let seq = string.slice(line, at, end)
+        if pos + 1 < end && is_c1_escape_second(b[pos + 1]) {
+            return Some(pos)
+        }
+        at = pos + 1
+    }
+    None
+}
+
+fn track_from(mut open: List[Open], line: String, start: u64) {
+    let b = string.as_bytes(line)
+    let n = list.len(b)
+    let mut at = start
+    while let Some(pos) = find_escape(b, at, n) {
+        let end = term.escape_end(line, pos)
+        let seq = string.slice(line, pos, end)
         if let Some(sgr) = sgr_effect(seq) {
-            list.push(mut open, Open(sgr, text: string.from(seq)))
-            prune(mut open)
+            if sgr.touched == ALL {
+                list.clear(mut open)
+                if sgr.on != 0 {
+                    list.push(mut open, Open(sgr, text: string.from(seq)))
+                }
+            } else {
+                list.push(mut open, Open(sgr, text: string.from(seq)))
+                prune(mut open)
+            }
         }
         at = end
     }
 }
 
+// Applies the SGR sequences of `line` to `open`, the sequences that replay the open style.
+fn track(mut open: List[Open], line: String) {
+    track_from(mut open, line, 0)
+}
+
 // Each line reopens the style open at the end of the line before it and resets its own
 // open style at its end.
-fn close_styles(lines: List[String]) -> List[String] {
-    let mut out: List[String] = list.with_capacity(list.len(lines))
+fn close_styles(mut lines: List[String]) {
     let mut open: List[Open] = list.new()
-    for line in lines {
-        let mut text = string.with_capacity(string.byte_len(line))
+    for i in 0 .. list.len(lines) {
+        let first_esc = {
+            let b = string.as_bytes(lines[i])
+            find_escape(b, 0, list.len(b))
+        }
+        if list.is_empty(open) {
+            let Some(pos) = first_esc else {
+                continue
+            }
+            track_from(mut open, lines[i], pos)
+            if !list.is_empty(open) {
+                string.push(mut lines[i], RESET)
+            }
+            continue
+        }
+        let mut cap = string.byte_len(lines[i]) + 4
+        for e in open {
+            cap += string.byte_len(e.text)
+        }
+        let mut text = string.with_capacity(cap)
         for e in open {
             string.push(mut text, e.text)
         }
-        string.push(mut text, line)
-        track(mut open, line)
-        if list.len(open) > 0 {
+        string.push(mut text, lines[i])
+        if let Some(pos) = first_esc {
+            track_from(mut open, lines[i], pos)
+        }
+        if !list.is_empty(open) {
             string.push(mut text, RESET)
         }
-        list.push(mut out, take text)
+        let _ = list.set(mut lines, i, take text)
     }
-    out
 }
 
 // Drops the spaces at the end of `s`.
 pkg fn trim_end_spaces(mut s: String) {
-    while string.ends_with(s, " ") {
-        let n = string.byte_len(s) - 1
+    let n = {
+        let b = string.as_bytes(s)
+        let mut i = list.len(b)
+        while i > 0 && b[i - 1] == b' ' {
+            i -= 1
+        }
+        i
+    }
+    if n < string.byte_len(s) {
         string.truncate(mut s, n)
     }
 }
@@ -304,6 +390,8 @@ fn place(
 
 // Wraps one line holding no newline. Trailing spaces are dropped.
 fn wrap_line(mut b: Builder, line: String) {
+    let raw = string.as_bytes(line)
+    let n = list.len(raw)
     let mut gap = string.new()
     let mut gap_escapes = string.new()
     let mut gap_cols: u64 = 0
@@ -311,15 +399,9 @@ fn wrap_line(mut b: Builder, line: String) {
     let mut word_cols: u64 = 0
     let mut in_word = false
     let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(line, at) {
-        if term.is_escape(c) {
-            let end = term.escape_end(line, at)
-            if !in_word {
-                string.push(mut gap, string.slice(line, at, end))
-                string.push(mut gap_escapes, string.slice(line, at, end))
-            }
-            at = end
-        } else if c == ' ' {
+    while at < n {
+        let byte = raw[at]
+        if byte == b' ' {
             if in_word {
                 place(
                     mut b,
@@ -335,27 +417,46 @@ fn wrap_line(mut b: Builder, line: String) {
                 word_cols = 0
                 in_word = false
             }
-            string.push(mut gap, " ")
-            gap_cols += 1
-            at = next
-        } else {
+            let sp_start = at
+            while at < n && raw[at] == b' ' {
+                at += 1
+            }
+            let count = at - sp_start
+            string.push_fill(mut gap, ' ', count)
+            gap_cols += count
+        } else if byte >= 0x21 && byte <= 0x7e {
             if !in_word {
                 in_word = true
                 word_start = at
             }
-            word_cols += term.char_width(c)
-            at = next
+            let run_start = at
+            while at < n && raw[at] >= 0x21 && raw[at] <= 0x7e {
+                at += 1
+            }
+            word_cols += at - run_start
+        } else {
+            let Some((c, next)) = string.next_scalar(line, at) else {
+                break
+            }
+            if term.is_escape(c) {
+                let end = term.escape_end(line, at)
+                if !in_word {
+                    string.push(mut gap, string.slice(line, at, end))
+                    string.push(mut gap_escapes, string.slice(line, at, end))
+                }
+                at = end
+            } else {
+                if !in_word {
+                    in_word = true
+                    word_start = at
+                }
+                word_cols += term.char_width(c)
+                at = next
+            }
         }
     }
     if in_word {
-        place(
-            mut b,
-            gap,
-            gap_escapes,
-            gap_cols,
-            string.slice(line, word_start, string.byte_len(line)),
-            word_cols,
-        )
+        place(mut b, gap, gap_escapes, gap_cols, string.slice(line, word_start, n), word_cols)
     } else {
         string.push(mut b.text, gap_escapes)
     }
@@ -381,10 +482,11 @@ pub fn wrap_lines(text: String, width: u64) -> List[String] {
         cols: 0,
         placed: false,
     )
-    let n = string.byte_len(text)
+    let raw = string.as_bytes(text)
+    let n = list.len(raw)
     let mut at: u64 = 0
     loop {
-        match string.find(text, at, "\n") {
+        match std.list.find_byte(raw, at, n, b'\n') {
             Some(i) => {
                 wrap_line(mut b, string.slice(text, at, i))
                 at = i + 1
@@ -395,7 +497,9 @@ pub fn wrap_lines(text: String, width: u64) -> List[String] {
             },
         }
     }
-    close_styles(b.lines)
+    close_styles(mut b.lines)
+    let Builder(width: _, lines, text: _, cols: _, placed: _) = b
+    lines
 }
 
 /// The lines of `wrap_lines` joined with `\n`.

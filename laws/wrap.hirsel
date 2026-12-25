@@ -221,3 +221,182 @@ fn padding() -> Result[(), ()] {
     }
     Ok(())
 }
+
+fn ref_prune(mut open: List[Open]) {
+    let mut later: u32 = 0
+    let mut decides: List[u32] = list.new()
+    for i in 0 .. list.len(open) {
+        let e = open[list.len(open) - 1 - i].sgr
+        list.push(mut decides, e.touched & (ALL ^ later))
+        later = later | e.touched
+    }
+    let mut on: u32 = 0
+    let mut at: u64 = 0
+    for i in 0 .. list.len(decides) {
+        let own = decides[list.len(decides) - 1 - i]
+        let e = open[at].sgr
+        if own & (e.on | on) == 0 {
+            let _ = list.remove(mut open, at)
+        } else {
+            on = (on & (ALL ^ e.touched)) | e.on
+            at += 1
+        }
+    }
+}
+
+fn ref_track(mut open: List[Open], line: String) {
+    let mut at: u64 = 0
+    while let Some((c, next)) = string.next_scalar(line, at) {
+        if !term.is_escape(c) {
+            at = next
+            continue
+        }
+        let end = term.escape_end(line, at)
+        let seq = string.slice(line, at, end)
+        if let Some(sgr) = sgr_effect(seq) {
+            list.push(mut open, Open(sgr, text: string.from(seq)))
+            ref_prune(mut open)
+        }
+        at = end
+    }
+}
+
+fn ref_close_styles(lines: List[String]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(list.len(lines))
+    let mut open: List[Open] = list.new()
+    for line in lines {
+        let mut text = string.with_capacity(string.byte_len(line))
+        for e in open {
+            string.push(mut text, e.text)
+        }
+        string.push(mut text, line)
+        ref_track(mut open, line)
+        if list.len(open) > 0 {
+            string.push(mut text, RESET)
+        }
+        list.push(mut out, take text)
+    }
+    out
+}
+
+fn open_texts(xs: List[Open]) -> List[String] {
+    let mut out: List[String] = list.with_capacity(list.len(xs))
+    for e in xs {
+        list.push(mut out, string.from(e.text))
+    }
+    out
+}
+
+@test
+fn prune_stack_and_spill_differential() -> Result[(), ()] {
+    let mut seqs: List[String] = list.new()
+    list.push(mut seqs, string.from("\u{1b}[1m"))
+    list.push(mut seqs, string.from("\u{1b}[2m"))
+    list.push(mut seqs, string.from("\u{1b}[3m"))
+    list.push(mut seqs, string.from("\u{1b}[4m"))
+    list.push(mut seqs, string.from("\u{1b}[31m"))
+    list.push(mut seqs, string.from("\u{1b}[32m"))
+    list.push(mut seqs, string.from("\u{1b}[44m"))
+    list.push(mut seqs, string.from("\u{1b}[22m"))
+    list.push(mut seqs, string.from("\u{1b}[24m"))
+    list.push(mut seqs, string.from("\u{1b}[39m"))
+    list.push(mut seqs, string.from("\u{1b}[4:0m"))
+    list.push(mut seqs, string.from("\u{1b}[58;5;9m"))
+    list.push(mut seqs, string.from("\u{1b}[59m"))
+    list.push(mut seqs, string.from("\u{1b}[7m"))
+    list.push(mut seqs, string.from("\u{1b}[9m"))
+    list.push(mut seqs, string.from("\u{1b}[0;33m"))
+    list.push(mut seqs, string.from("\u{1b}[0m"))
+    list.push(mut seqs, string.from("\u{9b}1;34m"))
+    let m = list.len(seqs)
+
+    for n in [0u64, 1u64, 5u64, 32u64, 63u64, 64u64, 65u64, 96u64, 150u64] {
+        for seed in 0u64 .. 5u64 {
+            let mut got_open: List[Open] = list.with_capacity(n)
+            let mut want_open: List[Open] = list.with_capacity(n)
+            for i in 0u64 .. n {
+                let idx = (i * 7 + seed * 13 + (i / 3)) % (m - 1)
+                let seq = seqs[idx]
+                let sgr = option.unwrap(sgr_effect(seq))
+                list.push(mut got_open, Open(sgr, text: string.from(seq)))
+                list.push(mut want_open, Open(sgr, text: string.from(seq)))
+            }
+            prune(mut got_open)
+            ref_prune(mut want_open)
+            expect_lines("prune n=\(n) seed=\(seed)", open_texts(got_open), open_texts(want_open))
+        }
+    }
+    Ok(())
+}
+
+@test
+fn track_close_styles_and_trim_differential() -> Result[(), ()] {
+    let mut batches: List[List[String]] = list.new()
+    list.push(
+        mut batches,
+        [
+            string.from("plain line one"),
+            string.from("non-escape c2: \u{a0}\u{a9}\u{b7}\u{bf} and utf8 日本語"),
+            string.from(""),
+            string.from("still plain"),
+        ],
+    )
+    list.push(
+        mut batches,
+        [
+            string.from("lead \u{1b}[1;31mbold red"),
+            string.from("plain middle with \u{a0} nbsp"),
+            string.from("switch \u{1b}[22;32mgreen \u{1b}[0mback"),
+            string.from("plain after reset"),
+            string.from("\u{9b}4;35mc1 underline"),
+            string.from("next \u{9b}24mstill magenta \u{9b}0;36mcyan"),
+            string.from("\u{1b}]8;;https://example.com\u{1b}\\link\u{1b}]8;;\u{1b}\\ \u{1b}[m"),
+        ],
+    )
+    // Dense >64 SGR toggles on one line followed by continuation lines.
+    let mut dense = string.new()
+    for i in 0u64 .. 80u64 {
+        let code = 31 + (i % 7)
+        string.push(mut dense, "\u{1b}[1;\(code)mX")
+        if i % 11 == 0 {
+            string.push(mut dense, "\u{1b}[22m")
+        }
+        if i % 19 == 0 {
+            string.push(mut dense, "\u{1b}[0;4m")
+        }
+    }
+    list.push(
+        mut batches,
+        [
+            take dense,
+            string.from("carried style 日本語 e\u{301}"),
+            string.from("end \u{1b}[0mplain tail"),
+        ],
+    )
+
+    for batch in batches {
+        let mut got_open: List[Open] = list.new()
+        let mut want_open: List[Open] = list.new()
+        for line in batch {
+            track(mut got_open, line)
+            ref_track(mut want_open, line)
+            expect_lines("track \(line)", open_texts(got_open), open_texts(want_open))
+        }
+        let mut got_lines: List[String] = list.with_capacity(list.len(batch))
+        for line in batch {
+            list.push(mut got_lines, string.from(line))
+        }
+        close_styles(mut got_lines)
+        let want_lines = ref_close_styles(batch)
+        expect_lines("close_styles", got_lines, want_lines)
+    }
+
+    for pair in [("", ""), ("   ", ""), ("abc", "abc"), ("abc   ", "abc"), ("  日本語  ", "  日本語")] {
+        let mut s = string.from(pair.0)
+        trim_end_spaces(mut s)
+        if s != pair.1 {
+            term.differs("trim_end_spaces", s, string.from(pair.1))
+        }
+    }
+    Ok(())
+}
