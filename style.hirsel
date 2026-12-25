@@ -53,9 +53,9 @@ fn code_of(c: Color) -> u64 {
     }
 }
 
-/// `text` in style `st` when `on`, else `text` unchanged. A styled text is one SGR sequence,
-/// the text and a reset.
-pub fn paint(text: String, st: Style, on: bool) -> String {
+/// Appends the ANSI SGR opening sequence for `st` to `out` and reports whether
+/// any attribute was emitted.
+pub fn push_sgr(mut out: String, st: Style) -> bool {
     let mut codes: List[u64] = list.new()
     if st.bold {
         list.push(mut codes, 1)
@@ -69,10 +69,10 @@ pub fn paint(text: String, st: Style, on: bool) -> String {
     if let Some(c) = st.fg {
         list.push(mut codes, code_of(c))
     }
-    if !on || list.len(codes) == 0 {
-        return string.from(text)
+    if list.len(codes) == 0 {
+        return false
     }
-    let mut out = string.from("\u{1b}[")
+    string.push(mut out, "\u{1b}[")
     for i in 0 .. list.len(codes) {
         if i > 0 {
             string.push(mut out, ";")
@@ -80,6 +80,19 @@ pub fn paint(text: String, st: Style, on: bool) -> String {
         string.push(mut out, "\(codes[i])")
     }
     string.push(mut out, "m")
+    true
+}
+
+/// `text` in style `st` when `on`, else `text` unchanged. A styled text is one SGR sequence,
+/// the text and a reset.
+pub fn paint(text: String, st: Style, on: bool) -> String {
+    if !on {
+        return string.from(text)
+    }
+    let mut out = string.with_capacity(string.byte_len(text) + 16)
+    if !push_sgr(mut out, st) {
+        return string.from(text)
+    }
     string.push(mut out, text)
     string.push(mut out, "\u{1b}[0m")
     out
@@ -103,12 +116,7 @@ pub fn sanitize(text: String) -> String {
             string.push(mut out, "^?")
         } else if (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069) {
             string.push(mut out, "<U+")
-            let mut shift: u32 = 16
-            while shift > 0 {
-                shift -= 4
-                let digit: u64 = int.widen((code >> shift) & 0xf)
-                string.push(mut out, string.slice("0123456789ABCDEF", digit, digit + 1))
-            }
+            std.hex.encode_upper_to(mut out, [int.narrow(code >> 8), int.narrow(code & 0xff)])
             string.push(mut out, ">")
         } else {
             string.push_char(mut out, c)

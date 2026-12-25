@@ -113,6 +113,11 @@ pkg fn escape_end(t: String, at: u64) -> u64 {
     }
 }
 
+/// Unicode East Asian Width table version used by `char_width`.
+pub fn unicode_version() -> (u8, u8, u8) {
+    WIDE_VERSION
+}
+
 /// The columns `t` takes on a terminal, skipping escape sequences.
 pub fn width(t: String) -> u64 {
     let mut total: u64 = 0
