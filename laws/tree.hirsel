@@ -58,3 +58,72 @@ fn tree_guides() -> Result[(), ()] {
     expect("single", render(leaf("alone"), Ascii), "alone\n")
     Ok(())
 }
+
+@test
+fn tree_label_lines() -> Result[(), ()] {
+    let labels = [
+        "",
+        "   ",
+        "\n\n",
+        "  one   \r\n  two \n",
+        "界  \n\t \n🦀e\u{301}  ",
+        "\u{a0} \n  \n\r",
+        "\u{1b}[1mx  \n\n y\u{1b}[0m  ",
+        "\u{9b}31mred\nnext",
+        "\u{1b}]title   ",
+    ]
+    for label in labels {
+        let t = node(label, [leaf(label), leaf(label)])
+        let lines = wrap.split_lines(label)
+        let mut want = string.new()
+        for (first, rest) in [("", ""), ("├── ", "│   "), ("└── ", "    ")] {
+            for i in 0 .. list.len(lines) {
+                let mut line = if i == 0 {
+                    string.from(first)
+                } else {
+                    string.from(rest)
+                }
+                string.push(mut line, lines[i])
+                wrap.trim_end_spaces(mut line)
+                string.push(mut want, line)
+                string.push(mut want, "\n")
+            }
+        }
+        expect("label lines", render(t, Unicode), want)
+    }
+    Ok(())
+}
+
+fn nested(depth: u64) -> TreeNode {
+    if depth == 0 {
+        return leaf("end")
+    }
+    node("x", [nested(depth - 1), leaf("")])
+}
+
+@test
+fn tree_prefix_restoration() -> Result[(), ()] {
+    let mut children: List[TreeNode] = list.new()
+    list.push(mut children, nested(32))
+    let mut want = string.from("root\n")
+    let mut indent = string.new()
+    for _ in 0 .. 32u64 {
+        string.push(mut want, "\(indent)├── x\n")
+        string.push(mut indent, "│   ")
+    }
+    string.push(mut want, "\(indent)├── end\n")
+    for i in 0 .. 32u64 {
+        for _ in 0 .. (32 - i) {
+            string.push(mut want, "│   ")
+        }
+        string.push(mut want, "└──\n")
+    }
+    for i in 0 .. 128u64 {
+        list.push(mut children, leaf("\(i)"))
+        string.push(mut want, "├── \(i)\n")
+    }
+    list.push(mut children, leaf("\n"))
+    string.push(mut want, "└──\n\n")
+    expect("restored prefix", render(node("root", take children), Unicode), want)
+    Ok(())
+}

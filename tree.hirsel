@@ -27,23 +27,73 @@ pub fn node(label: String, take children: List[TreeNode]) -> TreeNode {
     TreeNode(label: string.from(label), children: take children)
 }
 
-// Writes a label's lines: the first after `first`, the others after `rest`.
-fn push_label(mut out: String, first: String, rest: String, label: String) {
-    let lines = wrap.split_lines(label)
-    for k in 0 .. list.len(lines) {
-        let mut line = if k == 0 {
-            string.from(first)
-        } else {
-            string.from(rest)
+fn push_line(
+    mut out: String,
+    prefix: String,
+    branch: String,
+    guide: String,
+    first: bool,
+    line: String,
+) {
+    string.push(mut out, prefix)
+    if first {
+        string.push(mut out, branch)
+    } else {
+        string.push(mut out, guide)
+    }
+    let raw = string.as_bytes(line)
+    let mut hi = list.len(raw)
+    while hi > 0 && raw[hi - 1] == b' ' {
+        hi -= 1
+    }
+    if hi == 0 {
+        wrap.trim_end_spaces(mut out)
+    } else {
+        string.push(mut out, string.slice(line, 0, hi))
+    }
+    string.push(mut out, "\n")
+}
+
+fn has_escape(label: String) -> bool {
+    let raw = string.as_bytes(label)
+    let mut at: u64 = 0
+    while let Some(i) = std.list.find_byte2(raw, at, list.len(raw), 0x1b, 0xc2) {
+        let Some((c, next)) = string.next_scalar(label, i) else {
+            break
         }
-        string.push(mut line, lines[k])
-        wrap.trim_end_spaces(mut line)
-        string.push(mut out, line)
-        string.push(mut out, "\n")
+        if term.is_escape(c) {
+            return true
+        }
+        at = next
+    }
+    false
+}
+
+fn push_label(mut out: String, prefix: String, branch: String, guide: String, label: String) {
+    if has_escape(label) {
+        let lines = wrap.split_lines(label)
+        for k in 0 .. list.len(lines) {
+            push_line(mut out, prefix, branch, guide, k == 0, lines[k])
+        }
+        return
+    }
+    let raw = string.as_bytes(label)
+    let n = list.len(raw)
+    let mut at: u64 = 0
+    loop {
+        let end = match std.list.find_byte(raw, at, n, b'\n') {
+            Some(i) => i,
+            None => n,
+        }
+        push_line(mut out, prefix, branch, guide, at == 0, string.slice(label, at, end))
+        if end == n {
+            break
+        }
+        at = end + 1
     }
 }
 
-fn walk(mut out: String, n: TreeNode, prefix: String, g: Guides) {
+fn walk(mut out: String, n: TreeNode, mut prefix: String, g: Guides) {
     let count = list.len(n.children)
     for i in 0 .. count {
         let last = i + 1 == count
@@ -59,12 +109,13 @@ fn walk(mut out: String, n: TreeNode, prefix: String, g: Guides) {
                 ("|-- ", "|   ")
             },
         }
-        let mut first = string.from(prefix)
-        string.push(mut first, branch)
-        let mut rest = string.from(prefix)
-        string.push(mut rest, guide)
-        push_label(mut out, first, rest, n.children[i].label)
-        walk(mut out, n.children[i], rest, g)
+        push_label(mut out, prefix, branch, guide, n.children[i].label)
+        if !list.is_empty(n.children[i].children) {
+            let saved = string.byte_len(prefix)
+            string.push(mut prefix, guide)
+            walk(mut out, n.children[i], mut prefix, g)
+            string.truncate(mut prefix, saved)
+        }
     }
 }
 
@@ -74,7 +125,8 @@ fn walk(mut out: String, n: TreeNode, prefix: String, g: Guides) {
 /// in a space.
 pub fn render(root: TreeNode, guides: Guides) -> String {
     let mut out = string.new()
-    push_label(mut out, "", "", root.label)
-    walk(mut out, root, "", guides)
+    let mut prefix = string.new()
+    push_label(mut out, prefix, "", "", root.label)
+    walk(mut out, root, mut prefix, guides)
     out
 }
