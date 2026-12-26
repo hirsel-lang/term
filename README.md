@@ -13,6 +13,9 @@ Nothing in it reads the environment or a stream: callers pass in what they read.
   PM and APC strings, `nF` escapes such as `ESC ( B`, and other two-scalar escapes.
   `term.char_width(scalar)` counts one scalar. Combining marks, format characters and controls
   take zero columns. Wide and fullwidth scalars take two. All others take one.
+- `term.escape_end(text, at)` gives the byte offset after the escape that `term.width`
+  skips at byte offset `at`. It returns `at` unchanged if no escape begins there. This lets
+  callers retain the original bytes while cutting or measuring styled text.
 
 ## Colour policy (`term.color_policy`)
 

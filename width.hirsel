@@ -44,15 +44,19 @@ pkg fn is_escape(c: char) -> bool {
     code == 0x1b || code == 0x90 || code == 0x98 || code == 0x9b || (code >= 0x9d && code <= 0x9f)
 }
 
-// The byte just past the escape sequence starting at `at` (where `is_escape` holds). ECMA-48
-// 5.4 and ECMA-35 section 13: a CSI ends at its final byte (0x40 to 0x7E); an OSC, DCS, SOS,
+// ECMA-48 5.4 and ECMA-35 section 13: a CSI ends at its final byte (0x40 to 0x7E); an OSC, DCS, SOS,
 // PM or APC string at ST (or BEL, as xterm accepts); an `nF` escape such as `ESC ( B` after
 // its intermediate bytes (0x20 to 0x2F) and final byte (0x30 to 0x7E); anything else after
 // one more scalar. As in the DEC VT500 parser, an ESC cuts any unfinished sequence short and
 // starts its own, and CAN or SUB cancels a CSI or a string.
-pkg fn escape_end(t: String, at: u64) -> u64 {
+/// The byte just past the escape sequence at `at`, or `at` if no sequence starts there.
+/// An unfinished sequence runs to the next ESC, cancellation, or end of the string.
+pub fn escape_end(t: String, at: u64) -> u64 {
     let b = string.as_bytes(t)
     let n = list.len(b)
+    if at >= n {
+        return at
+    }
     let mut kind: u8 = 0
     let mut i = at + 1
     if b[at] == 0x1b {
@@ -61,6 +65,9 @@ pkg fn escape_end(t: String, at: u64) -> u64 {
         }
         kind = b[i]
     } else {
+        if b[at] != 0xc2 || !is_escape(option.unwrap(string.next_scalar(t, at)).0) {
+            return at
+        }
         // A C1 control is 0xC2 and its code in UTF-8, and stands for ESC and its code less 0x40.
         kind = b[i] - 0x40
     }
