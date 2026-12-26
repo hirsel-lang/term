@@ -45,27 +45,48 @@ fn chomp(text: String) -> View[String] in text {
     }
 }
 
+fn pad_twice(pad: u64) -> u64 {
+    int.saturating_mul(pad, 2)
+}
+
+fn minimum_span(pad: u64) -> u64 {
+    int.saturating_add(pad_twice(pad), 1)
+}
+
+fn padded_width(width: u64, pad: u64) -> u64 {
+    int.saturating_add(width, pad_twice(pad))
+}
+
 /// `body` in a frame, as lines each ending in `\n`. One trailing newline of `body` is
 /// ignored, so a rendered table or tree can be framed. A title sits in the top border,
 /// `─ Title ─`, widening the panel or, under a fixed width, cut with `…` (and dropped when
 /// there is no room for one column of it); newlines in it become spaces.
 pub fn render(body: String, p: Panel) -> String {
     let (tl, tr, bl, br, h, v) = glyphs(p.frame)
-    let pad = p.padding
+    let pad = if p.padding >= int.U64_MAX / 2 {
+        0
+    } else {
+        p.padding
+    }
+    let pad_width = pad_twice(pad)
+    let min_span = minimum_span(pad)
     let text = chomp(body)
     let mut span: u64 = 0
     let lines = match p.width {
         Some(w) => {
             span = int.saturating_sub(w, 2)
-            if span < 2 * pad + 1 {
-                span = 2 * pad + 1
+            if span < min_span {
+                span = min_span
             }
-            wrap.wrap_lines(text, span - 2 * pad)
+            wrap.wrap_lines(text, int.saturating_sub(span, pad_width))
         },
         None => wrap.split_lines(text),
     }
+    let mut line_widths: List[u64] = list.with_capacity(list.len(lines))
     for line in lines {
-        let need = term.width(line) + 2 * pad
+        let line_width = term.width(line)
+        list.push(mut line_widths, line_width)
+        let need = padded_width(line_width, pad)
         if need > span {
             span = need
         }
@@ -78,19 +99,22 @@ pub fn render(body: String, p: Panel) -> String {
         Some(_) => true,
         None => false,
     }
+    let mut title_width: u64 = 0
     if !string.is_empty(title) {
-        let tw = term.width(title)
-        if !fixed && tw + 4 > span {
-            span = tw + 4
-        } else if tw + 4 > span {
+        title_width = term.width(title)
+        let title_need = int.saturating_add(title_width, 4)
+        if !fixed && title_need > span {
+            span = title_need
+        } else if title_need > span {
             title = if span >= 5 {
                 wrap.truncate_visible(title, span - 4, "…")
             } else {
                 string.new()
             }
+            title_width = term.width(title)
         }
     }
-    let inner = span - 2 * pad
+    let inner = int.saturating_sub(span, pad_width)
     let mut out = string.new()
     string.push(mut out, tl)
     if string.is_empty(title) {
@@ -100,14 +124,16 @@ pub fn render(body: String, p: Panel) -> String {
         string.push(mut out, " ")
         string.push(mut out, title)
         string.push(mut out, " ")
-        string.push_repeat(mut out, h, int.saturating_sub(span, term.width(title) + 3))
+        string.push_repeat(mut out, h, int.saturating_sub(span, int.saturating_add(title_width, 3)))
     }
     string.push(mut out, tr)
     string.push(mut out, "\n")
-    for line in lines {
+    for i in 0 .. list.len(lines) {
+        let line = lines[i]
         string.push(mut out, v)
         string.push_fill(mut out, ' ', pad)
-        string.push(mut out, wrap.pad_visible_right(line, inner))
+        string.push(mut out, line)
+        string.push_fill(mut out, ' ', int.saturating_sub(inner, line_widths[i]))
         string.push_fill(mut out, ' ', pad)
         string.push(mut out, v)
         string.push(mut out, "\n")

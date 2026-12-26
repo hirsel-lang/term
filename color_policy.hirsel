@@ -53,16 +53,36 @@ pub fn resolve_color(
 /// other scalar is kept, so `term.width(strip_ansi(t)) == term.width(t)`.
 pub fn strip_ansi(text: String) -> String {
     let mut out = string.with_capacity(string.byte_len(text))
+    let b = string.as_bytes(text)
+    let n = list.len(b)
+    let mut clean: u64 = 0
+    let mut found = false
     let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(text, at) {
-        if term.is_escape(c) {
-            at = term.escape_end(text, at)
-        } else {
-            string.push_char(mut out, c)
-            at = next
+    while at < n {
+        if b[at] != 0x1b && b[at] != 0xc2 {
+            at += 1
+            continue
         }
+        let Some((c, _)) = string.next_scalar(text, at) else {
+            at += 1
+            continue
+        }
+        if !term.is_escape(c) {
+            at += 1
+            continue
+        }
+        string.push(mut out, string.slice(text, clean, at))
+        found = true
+        let end = term.escape_end(text, at)
+        at = end
+        clean = end
     }
-    out
+    if !found {
+        string.from(text)
+    } else {
+        string.push(mut out, string.slice(text, clean, n))
+        out
+    }
 }
 
 /// The columns `text` takes on a terminal: `term.width`, which skips escape sequences, gives

@@ -106,11 +106,23 @@ fn align_of(t: Table, i: u64) -> Align {
     }
 }
 
-fn push_aligned(mut out: String, text: String, width: u64, a: Align) {
+fn push_aligned(mut out: String, text: String, text_width: u64, width: u64, a: Align) {
+    let fill = int.saturating_sub(width, text_width)
     match a {
-        Left => string.push(mut out, wrap.pad_visible_right(text, width)),
-        Right => string.push(mut out, wrap.pad_visible_left(text, width)),
-        Center => string.push(mut out, wrap.pad_visible_center(text, width)),
+        Left => {
+            string.push(mut out, text)
+            string.push_fill(mut out, ' ', fill)
+        },
+        Right => {
+            string.push_fill(mut out, ' ', fill)
+            string.push(mut out, text)
+        },
+        Center => {
+            let before = fill / 2
+            string.push_fill(mut out, ' ', before)
+            string.push(mut out, text)
+            string.push_fill(mut out, ' ', fill - before)
+        },
     }
 }
 
@@ -170,7 +182,13 @@ fn markdown_rule(mut out: String, widths: List[u64], t: Table) {
     string.push(mut out, "\n")
 }
 
-fn push_row(mut out: String, cells: List[List[String]], widths: List[u64], t: Table) {
+fn push_row(
+    mut out: String,
+    cells: List[List[String]],
+    cell_widths: List[List[u64]],
+    widths: List[u64],
+    t: Table,
+) {
     let (left, sep, right) = match t.border {
         Plain => ("", "  ", ""),
         Compact => ("", "  ", ""),
@@ -192,9 +210,9 @@ fn push_row(mut out: String, cells: List[List[String]], widths: List[u64], t: Ta
                 string.push(mut line, sep)
             }
             if k < list.len(cells[i]) {
-                push_aligned(mut line, cells[i][k], widths[i], align_of(t, i))
+                push_aligned(mut line, cells[i][k], cell_widths[i][k], widths[i], align_of(t, i))
             } else {
-                push_aligned(mut line, "", widths[i], align_of(t, i))
+                push_aligned(mut line, "", 0, widths[i], align_of(t, i))
             }
         }
         string.push(mut line, right)
@@ -241,13 +259,25 @@ pub fn render(t: Table) -> String {
         0
     }
     let mut widths: List[u64] = list.with_capacity(columns)
-    for i in 0 .. columns {
-        let mut w = floor
-        for cells in grid {
+    let mut cached: List[List[List[u64]]] = list.with_capacity(list.len(grid))
+    for cells in grid {
+        let mut row_widths: List[List[u64]] = list.with_capacity(columns)
+        for i in 0 .. columns {
+            let mut cell_widths: List[u64] = list.with_capacity(list.len(cells[i]))
             for line in cells[i] {
                 let lw = term.width(line)
-                if lw > w {
-                    w = lw
+                list.push(mut cell_widths, lw)
+            }
+            list.push(mut row_widths, take cell_widths)
+        }
+        list.push(mut cached, take row_widths)
+    }
+    for i in 0 .. columns {
+        let mut w = floor
+        for row_widths in cached {
+            for line_widths in row_widths[i] {
+                if line_widths > w {
+                    w = line_widths
                 }
             }
         }
@@ -260,7 +290,7 @@ pub fn render(t: Table) -> String {
         _ => {},
     }
     for g in 0 .. list.len(grid) {
-        push_row(mut out, grid[g], widths, t)
+        push_row(mut out, grid[g], cached[g], widths, t)
         if header && g == 0 {
             match t.border {
                 Plain => {},

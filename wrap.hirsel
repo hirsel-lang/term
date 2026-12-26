@@ -521,9 +521,6 @@ pub fn split_lines(text: String) -> List[String] {
 /// `width`). Every escape sequence of `text` is kept, those past the cut after the ellipsis,
 /// so the cut text leaves the terminal in the same state as `text`.
 pub fn truncate_visible(text: String, width: u64, ellipsis: String) -> String {
-    if term.width(text) <= width {
-        return string.from(text)
-    }
     let ellipsis_cols = term.width(ellipsis)
     let fits = ellipsis_cols <= width
     let budget = if fits {
@@ -531,32 +528,84 @@ pub fn truncate_visible(text: String, width: u64, ellipsis: String) -> String {
     } else {
         width
     }
-    let mut out = string.with_capacity(string.byte_len(text) + string.byte_len(ellipsis))
-    let mut cols: u64 = 0
+    let raw = string.as_bytes(text)
+    let n = list.len(raw)
+    let mut prefix = string.with_capacity(string.byte_len(text) + string.byte_len(ellipsis))
+    let mut out = string.new()
+    let mut total: u64 = 0
+    let mut prefix_cols: u64 = 0
     let mut cut = false
     let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(text, at) {
-        if term.is_escape(c) {
-            let end = term.escape_end(text, at)
-            string.push(mut out, string.slice(text, at, end))
-            at = end
-            continue
-        }
-        if !cut {
-            let w = term.char_width(c)
-            if cols + w > budget {
+    while at < n {
+        if raw[at] >= 0x20 && raw[at] < 0x7f {
+            let start = at
+            while at < n && raw[at] >= 0x20 && raw[at] < 0x7f {
+                at += 1
+            }
+            let run = at - start
+            total = int.saturating_add(total, run)
+            if cut {
+                continue
+            }
+            let next_cols = int.saturating_add(prefix_cols, run)
+            if next_cols <= budget {
+                string.push(mut prefix, string.slice(text, start, at))
+                prefix_cols = next_cols
+            } else {
+                let keep = int.saturating_sub(budget, prefix_cols)
+                if keep > 0 {
+                    string.push(mut prefix, string.slice(text, start, start + keep))
+                    prefix_cols = budget
+                }
                 cut = true
+                string.push(mut out, prefix)
                 if fits {
                     string.push(mut out, ellipsis)
                 }
+            }
+            continue
+        }
+        let Some((c, next)) = string.next_scalar(text, at) else {
+            break
+        }
+        if term.is_escape(c) {
+            let end = term.escape_end(text, at)
+            if cut {
+                string.push(mut out, string.slice(text, at, end))
             } else {
-                string.push_char(mut out, c)
-                cols += w
+                string.push(mut prefix, string.slice(text, at, end))
+            }
+            at = end
+            continue
+        }
+        let w = term.char_width(c)
+        total = int.saturating_add(total, w)
+        if cut {
+            at = next
+            continue
+        }
+        if w == 0 {
+            string.push(mut prefix, string.slice(text, at, next))
+        } else {
+            let next_cols = int.saturating_add(prefix_cols, w)
+            if next_cols <= budget {
+                string.push(mut prefix, string.slice(text, at, next))
+                prefix_cols = next_cols
+            } else {
+                cut = true
+                string.push(mut out, prefix)
+                if fits {
+                    string.push(mut out, ellipsis)
+                }
             }
         }
         at = next
     }
-    out
+    if total <= width {
+        string.from(text)
+    } else {
+        out
+    }
 }
 
 /// `text` with spaces before it to fill `width` columns (right-aligned); unchanged when it

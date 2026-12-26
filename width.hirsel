@@ -120,9 +120,22 @@ pub fn unicode_version() -> (u8, u8, u8) {
 
 /// The columns `t` takes on a terminal, skipping escape sequences.
 pub fn width(t: String) -> u64 {
+    let b = string.as_bytes(t)
+    let n = list.len(b)
     let mut total: u64 = 0
     let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(t, at) {
+    while at < n {
+        if b[at] >= 0x20 && b[at] < 0x7f {
+            let start = at
+            while at < n && b[at] >= 0x20 && b[at] < 0x7f {
+                at += 1
+            }
+            total += at - start
+            continue
+        }
+        let Some((c, next)) = string.next_scalar(t, at) else {
+            break
+        }
         if is_escape(c) {
             at = escape_end(t, at)
         } else {

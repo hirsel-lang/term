@@ -80,6 +80,22 @@ fn panels() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: panel dimension arithmetic wraps for padding near the u64 limit, producing a narrow
+/// panel, a negative inner width, or an allocation-sized repeat count.
+/// oracle: every extreme padding value remains a valid small panel when the requested width is 1.
+@test
+fn extreme_dimensions() -> Result[(), ()] {
+    let values: List[u64] = [int.U64_MAX / 2, int.U64_MAX - 1, int.U64_MAX]
+    for padding in values {
+        let p = Panel(frame: Ascii, title: None, padding: padding, width: Some(1))
+        let got = render("x", p)
+        if string.byte_len(got) > 100 || !string.contains(got, "x") {
+            fail("extreme panel dimensions")
+        }
+    }
+    Ok(())
+}
+
 /// bug: keys are padded by bytes, a value's later lines are not indented under its first,
 /// an empty value leaves trailing spaces, or a callout's blank line keeps a space.
 /// oracle: hand-laid rows: key column as wide as the widest key (名前 is 4), two spaces.
