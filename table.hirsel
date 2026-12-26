@@ -85,15 +85,36 @@ fn cell_lines(text: String, t: Table, cap: Option[u64]) -> List[String] {
     }
 }
 
+type Cell {
+    lines: List[String],
+    offset: u64
+}
+
 // One row's cells as lines, `columns` of them.
-fn row_lines(cells: List[String], columns: u64, t: Table, cap: Option[u64]) -> List[List[String]] {
-    let mut out: List[List[String]] = list.with_capacity(columns)
+fn row_lines(
+    cells: List[String],
+    t: Table,
+    cap: Option[u64],
+    mut widths: List[u64],
+    mut cached: List[u64],
+) -> List[Cell] {
+    let columns = list.len(widths)
+    let mut out: List[Cell] = list.with_capacity(columns)
     for i in 0 .. columns {
-        if i < list.len(cells) {
-            list.push(mut out, cell_lines(cells[i], t, cap))
+        let lines = if i < list.len(cells) {
+            cell_lines(cells[i], t, cap)
         } else {
-            list.push(mut out, cell_lines("", t, cap))
+            cell_lines("", t, cap)
         }
+        let offset = list.len(cached)
+        for line in lines {
+            let w = term.width(line)
+            if w > widths[i] {
+                widths[i] = w
+            }
+            list.push(mut cached, w)
+        }
+        list.push(mut out, Cell(lines: take lines, offset))
     }
     out
 }
@@ -182,13 +203,7 @@ fn markdown_rule(mut out: String, widths: List[u64], t: Table) {
     string.push(mut out, "\n")
 }
 
-fn push_row(
-    mut out: String,
-    cells: List[List[String]],
-    cell_widths: List[List[u64]],
-    widths: List[u64],
-    t: Table,
-) {
+fn push_row(mut out: String, cells: List[Cell], cached: List[u64], widths: List[u64], t: Table) {
     let (left, sep, right) = match t.border {
         Plain => ("", "  ", ""),
         Compact => ("", "  ", ""),
@@ -198,26 +213,32 @@ fn push_row(
     }
     let mut height: u64 = 1
     for c in cells {
-        if list.len(c) > height {
-            height = list.len(c)
+        if list.len(c.lines) > height {
+            height = list.len(c.lines)
         }
     }
     for k in 0 .. height {
-        let mut line = string.new()
-        string.push(mut line, left)
+        string.push(mut out, left)
         for i in 0 .. list.len(cells) {
             if i > 0 {
-                string.push(mut line, sep)
+                string.push(mut out, sep)
             }
-            if k < list.len(cells[i]) {
-                push_aligned(mut line, cells[i][k], cell_widths[i][k], widths[i], align_of(t, i))
+            if k < list.len(cells[i].lines) {
+                push_aligned(
+                    mut out,
+                    cells[i].lines[k],
+                    cached[cells[i].offset + k],
+                    widths[i],
+                    align_of(t, i),
+                )
             } else {
-                push_aligned(mut line, "", 0, widths[i], align_of(t, i))
+                push_aligned(mut out, "", 0, widths[i], align_of(t, i))
             }
         }
-        string.push(mut line, right)
-        wrap.trim_end_spaces(mut line)
-        string.push(mut out, line)
+        string.push(mut out, right)
+        if string.is_empty(right) {
+            wrap.trim_end_spaces(mut out)
+        }
         string.push(mut out, "\n")
     }
 }
@@ -226,6 +247,9 @@ fn push_row(
 /// table always has a header row (blank without headers), escapes `|` and turns `\n` into
 /// `<br>`, and cuts rather than wraps cells wider than `max_width`. No line ends in a space.
 pub fn render(t: Table) -> String {
+    if list.is_empty(t.headers) && list.is_empty(t.rows) {
+        return string.new()
+    }
     let mut columns = list.len(t.headers)
     for r in t.rows {
         if list.len(r) > columns {
@@ -246,42 +270,24 @@ pub fn render(t: Table) -> String {
         None => None,
     }
     let header = list.len(t.headers) > 0 || t.border == Markdown
-    let mut grid: List[List[List[String]]] = list.with_capacity(list.len(t.rows) + 1)
+    let rows = list.len(t.rows) + 1
+    let mut grid: List[List[Cell]] = list.with_capacity(rows)
+    let mut widths: List[u64] = list.with_capacity(columns)
+    list.fill(
+        mut widths,
+        columns,
+        if t.border == Markdown {
+            3u64
+        } else {
+            0u64
+        },
+    )
+    let mut cached: List[u64] = list.with_capacity(rows * columns)
     if header {
-        list.push(mut grid, row_lines(t.headers, columns, t, cap))
+        list.push(mut grid, row_lines(t.headers, t, cap, mut widths, mut cached))
     }
     for r in t.rows {
-        list.push(mut grid, row_lines(r, columns, t, cap))
-    }
-    let floor: u64 = if t.border == Markdown {
-        3
-    } else {
-        0
-    }
-    let mut widths: List[u64] = list.with_capacity(columns)
-    let mut cached: List[List[List[u64]]] = list.with_capacity(list.len(grid))
-    for cells in grid {
-        let mut row_widths: List[List[u64]] = list.with_capacity(columns)
-        for i in 0 .. columns {
-            let mut cell_widths: List[u64] = list.with_capacity(list.len(cells[i]))
-            for line in cells[i] {
-                let lw = term.width(line)
-                list.push(mut cell_widths, lw)
-            }
-            list.push(mut row_widths, take cell_widths)
-        }
-        list.push(mut cached, take row_widths)
-    }
-    for i in 0 .. columns {
-        let mut w = floor
-        for row_widths in cached {
-            for line_widths in row_widths[i] {
-                if line_widths > w {
-                    w = line_widths
-                }
-            }
-        }
-        list.push(mut widths, w)
+        list.push(mut grid, row_lines(r, t, cap, mut widths, mut cached))
     }
     let mut out = string.new()
     match t.border {
@@ -290,7 +296,7 @@ pub fn render(t: Table) -> String {
         _ => {},
     }
     for g in 0 .. list.len(grid) {
-        push_row(mut out, grid[g], cached[g], widths, t)
+        push_row(mut out, grid[g], cached, widths, t)
         if header && g == 0 {
             match t.border {
                 Plain => {},

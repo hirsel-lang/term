@@ -215,7 +215,7 @@ fn is_c1_escape_second(b1: u8) -> bool {
     b1 == 0x90 || b1 == 0x98 || b1 == 0x9b || (b1 >= 0x9d && b1 <= 0x9f)
 }
 
-fn find_escape(b: Bytes, start: u64, end: u64) -> Option[u64] {
+pkg fn find_escape(b: Bytes, start: u64, end: u64) -> Option[u64] {
     let mut at = start
     while let Some(pos) = std.list.find_byte2(b, at, end, 0x1b, 0xc2) {
         if b[pos] == 0x1b {
@@ -521,91 +521,70 @@ pub fn split_lines(text: String) -> List[String] {
 /// `width`). Every escape sequence of `text` is kept, those past the cut after the ellipsis,
 /// so the cut text leaves the terminal in the same state as `text`.
 pub fn truncate_visible(text: String, width: u64, ellipsis: String) -> String {
-    let ellipsis_cols = term.width(ellipsis)
+    let raw = string.as_bytes(text)
+    let n = list.len(raw)
+    if n <= width {
+        return string.from(text)
+    }
+    let ellipsis_cols = if ellipsis == "…" {
+        1u64
+    } else {
+        term.width(ellipsis)
+    }
     let fits = ellipsis_cols <= width
     let budget = if fits {
         width - ellipsis_cols
     } else {
         width
     }
-    let raw = string.as_bytes(text)
-    let n = list.len(raw)
-    let mut prefix = string.with_capacity(string.byte_len(text) + string.byte_len(ellipsis))
-    let mut out = string.new()
     let mut total: u64 = 0
-    let mut prefix_cols: u64 = 0
-    let mut cut = false
+    let mut cut = n
     let mut at: u64 = 0
-    while at < n {
+    while at < n && total <= width {
+        if n - at <= width - total {
+            return string.from(text)
+        }
         if raw[at] >= 0x20 && raw[at] < 0x7f {
             let start = at
-            while at < n && raw[at] >= 0x20 && raw[at] < 0x7f {
+            let end = at + (width - total) + 1
+            while at < end && raw[at] >= 0x20 && raw[at] < 0x7f {
                 at += 1
             }
             let run = at - start
-            total = int.saturating_add(total, run)
-            if cut {
-                continue
+            if total <= budget && run > budget - total {
+                cut = start + (budget - total)
             }
-            let next_cols = int.saturating_add(prefix_cols, run)
-            if next_cols <= budget {
-                string.push(mut prefix, string.slice(text, start, at))
-                prefix_cols = next_cols
-            } else {
-                let keep = int.saturating_sub(budget, prefix_cols)
-                if keep > 0 {
-                    string.push(mut prefix, string.slice(text, start, start + keep))
-                    prefix_cols = budget
-                }
-                cut = true
-                string.push(mut out, prefix)
-                if fits {
-                    string.push(mut out, ellipsis)
-                }
-            }
+            total += run
             continue
         }
         let Some((c, next)) = string.next_scalar(text, at) else {
             break
         }
         if term.is_escape(c) {
-            let end = term.escape_end(text, at)
-            if cut {
-                string.push(mut out, string.slice(text, at, end))
-            } else {
-                string.push(mut prefix, string.slice(text, at, end))
-            }
-            at = end
+            at = term.escape_end(text, at)
             continue
         }
         let w = term.char_width(c)
-        total = int.saturating_add(total, w)
-        if cut {
-            at = next
-            continue
+        if total <= budget && w > budget - total {
+            cut = at
         }
-        if w == 0 {
-            string.push(mut prefix, string.slice(text, at, next))
-        } else {
-            let next_cols = int.saturating_add(prefix_cols, w)
-            if next_cols <= budget {
-                string.push(mut prefix, string.slice(text, at, next))
-                prefix_cols = next_cols
-            } else {
-                cut = true
-                string.push(mut out, prefix)
-                if fits {
-                    string.push(mut out, ellipsis)
-                }
-            }
-        }
+        total += w
         at = next
     }
     if total <= width {
-        string.from(text)
-    } else {
-        out
+        return string.from(text)
     }
+    let mut out = string.with_capacity(cut + string.byte_len(ellipsis))
+    string.push(mut out, string.slice(text, 0, cut))
+    if fits {
+        string.push(mut out, ellipsis)
+    }
+    at = cut
+    while let Some(pos) = find_escape(raw, at, n) {
+        at = term.escape_end(text, pos)
+        string.push(mut out, string.slice(text, pos, at))
+    }
+    out
 }
 
 /// `text` with spaces before it to fill `width` columns (right-aligned); unchanged when it

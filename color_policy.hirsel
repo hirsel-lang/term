@@ -52,37 +52,35 @@ pub fn resolve_color(
 /// (`ESC ]` to BEL or `ESC \`) and two-scalar escapes, as `term.width` skips them. Every
 /// other scalar is kept, so `term.width(strip_ansi(t)) == term.width(t)`.
 pub fn strip_ansi(text: String) -> String {
-    let mut out = string.with_capacity(string.byte_len(text))
+    if string.is_empty(text) {
+        return string.new()
+    }
     let b = string.as_bytes(text)
     let n = list.len(b)
-    let mut clean: u64 = 0
-    let mut found = false
-    let mut at: u64 = 0
-    while at < n {
-        if b[at] != 0x1b && b[at] != 0xc2 {
-            at += 1
-            continue
-        }
-        let Some((c, _)) = string.next_scalar(text, at) else {
-            at += 1
-            continue
-        }
-        if !term.is_escape(c) {
-            at += 1
-            continue
-        }
-        string.push(mut out, string.slice(text, clean, at))
-        found = true
-        let end = term.escape_end(text, at)
-        at = end
-        clean = end
-    }
-    if !found {
-        string.from(text)
+    let first = if b[0] == 0x1b {
+        0u64
     } else {
-        string.push(mut out, string.slice(text, clean, n))
-        out
+        let Some(pos) = wrap.find_escape(b, 0, n) else {
+            return string.from(text)
+        }
+        pos
     }
+    let mut out = string.with_capacity(n)
+    if first > 0 {
+        string.push(mut out, string.slice(text, 0, first))
+    }
+    let mut clean = term.escape_end(text, first)
+    while clean < n {
+        let Some(pos) = wrap.find_escape(b, clean, n) else {
+            string.push(mut out, string.slice(text, clean, n))
+            break
+        }
+        if pos > clean {
+            string.push(mut out, string.slice(text, clean, pos))
+        }
+        clean = term.escape_end(text, pos)
+    }
+    out
 }
 
 /// The columns `text` takes on a terminal: `term.width`, which skips escape sequences, gives
