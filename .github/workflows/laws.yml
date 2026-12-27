@@ -41,4 +41,10 @@ jobs:
         hirsel.ai/term@1/wrap/wrap_invariants
         hirsel.ai/term@1/wrap/wrap_plain
         hirsel.ai/term@1/wrap/wrap_styles
+        hirsel.ai/term@1/box/extreme_dimensions
+        hirsel.ai/term@1/term/escape_byte_boundaries
+        hirsel.ai/term@1/tree/tree_label_lines
+        hirsel.ai/term@1/tree/tree_prefix_restoration
+        hirsel.ai/term@1/wrap/prune_stack_and_spill_differential
+        hirsel.ai/term@1/wrap/track_close_styles_and_trim_differential
       floors: '{".": 18}'
