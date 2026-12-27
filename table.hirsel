@@ -293,7 +293,7 @@ pub fn render(t: Table) -> String {
     match t.border {
         Ascii => rule(mut out, widths, "+", "-", "+", "+"),
         Rounded => rule(mut out, widths, "╭", "─", "┬", "╮"),
-        _ => {},
+        Plain | Compact | Markdown => {},
     }
     for g in 0 .. list.len(grid) {
         push_row(mut out, grid[g], cached, widths, t)
@@ -310,7 +310,7 @@ pub fn render(t: Table) -> String {
     match t.border {
         Ascii => rule(mut out, widths, "+", "-", "+", "+"),
         Rounded => rule(mut out, widths, "╰", "─", "┴", "╯"),
-        _ => {},
+        Plain | Compact | Markdown => {},
     }
     out
 }
