@@ -126,7 +126,10 @@ pub fn sanitize(text: String) -> String {
         let run_start = at
         while at < n {
             let b = raw[at]
-            if (b >= 0x20 && b < 0x7f) || b == 0x09 || b == 0x0a {
+            if (b >= 0x20 && b < 0x7f)
+                || b == 0x09
+                || b == 0x0a
+                || (b >= 0x80 && b != 0xc2 && b != 0xe2) {
                 at += 1
             } else {
                 break

@@ -309,158 +309,163 @@ pkg fn trim_end_spaces(mut s: String) {
     }
 }
 
-type Builder {
-    width: u64,
-    lines: List[String],
-    text: String,
-    cols: u64,
-    placed: bool
+// The line being built: `head`, the escapes kept from a gap dropped at a break, then the text
+// from `from` to `to`, `cols` columns wide.
+type Line {
+    head: String,
+    from: u64,
+    to: u64,
+    cols: u64
 }
 
-fn end_line(mut b: Builder) {
-    list.push(mut b.lines, string.from(b.text))
-    string.clear(mut b.text)
-    b.cols = 0
-    b.placed = false
-}
-
-// Splits a word wider than the line into pieces of at most `b.width` columns, starting on
-// an empty line. A scalar wider than the line takes a line alone; an escape moves with the
-// scalar after it and a zero-width scalar stays with the one before it.
-fn break_word(mut b: Builder, word: String) {
-    let mut pending = string.new()
-    let mut at: u64 = 0
-    while let Some((c, next)) = string.next_scalar(word, at) {
-        if term.is_escape(c) {
-            let end = term.escape_end(word, at)
-            string.push(mut pending, string.slice(word, at, end))
-            at = end
-            continue
-        }
-        let w = term.char_width(c)
-        if w > 0 && b.cols > 0 && b.cols + w > b.width {
-            end_line(mut b)
-        }
-        string.push(mut b.text, pending)
-        string.clear(mut pending)
-        string.push_char(mut b.text, c)
-        b.cols += w
-        at = next
-    }
-    string.push(mut b.text, pending)
-}
-
-// Places one word after the spaces (and escapes) before it. Spaces at a break are dropped
-// but their escapes are kept. A line's leading spaces are kept when the first word still
-// fits after them.
-fn place(
-    mut b: Builder,
-    gap: String,
-    gap_escapes: String,
-    gap_cols: u64,
-    word: String,
-    word_cols: u64,
-) {
-    if b.placed {
-        if b.cols + gap_cols + word_cols <= b.width {
-            string.push(mut b.text, gap)
-            string.push(mut b.text, word)
-            b.cols += gap_cols + word_cols
-            return
-        }
-        end_line(mut b)
-        string.push(mut b.text, gap_escapes)
-    } else if gap_cols + word_cols <= b.width {
-        string.push(mut b.text, gap)
-        string.push(mut b.text, word)
-        b.cols = gap_cols + word_cols
-        b.placed = true
+fn end_line(mut lines: List[String], mut l: Line, text: String) {
+    let body = string.slice(text, l.from, l.to)
+    if string.is_empty(l.head) {
+        list.push(mut lines, string.from(body))
         return
-    } else {
-        string.push(mut b.text, gap_escapes)
     }
-    if word_cols <= b.width {
-        string.push(mut b.text, word)
-        b.cols = word_cols
-    } else {
-        break_word(mut b, word)
-    }
-    b.placed = true
+    let mut out = string.with_capacity(string.byte_len(l.head) + string.byte_len(body))
+    string.push(mut out, l.head)
+    string.push(mut out, body)
+    string.clear(mut l.head)
+    list.push(mut lines, take out)
 }
 
-// Wraps one line holding no newline. Trailing spaces are dropped.
-fn wrap_line(mut b: Builder, line: String) {
-    let raw = string.as_bytes(line)
-    let n = list.len(raw)
-    let mut gap = string.new()
-    let mut gap_escapes = string.new()
-    let mut gap_cols: u64 = 0
-    let mut word_start: u64 = 0
-    let mut word_cols: u64 = 0
-    let mut in_word = false
-    let mut at: u64 = 0
-    while at < n {
-        let byte = raw[at]
-        if byte == b' ' {
-            if in_word {
-                place(
-                    mut b,
-                    gap,
-                    gap_escapes,
-                    gap_cols,
-                    string.slice(line, word_start, at),
-                    word_cols,
-                )
-                string.clear(mut gap)
-                string.clear(mut gap_escapes)
-                gap_cols = 0
-                word_cols = 0
-                in_word = false
+fn push_escapes(mut out: String, text: String, from: u64, to: u64) {
+    let raw = string.as_bytes(text)
+    let mut at = from
+    while let Some(pos) = find_escape(raw, at, to) {
+        at = term.escape_end(text, pos)
+        string.push(mut out, string.slice(text, pos, at))
+    }
+}
+
+// Splits the word from `l.from` to `end`, wider than the line, into pieces of at most `width`
+// columns. A scalar wider than the line takes a line alone; an escape moves with the scalar
+// after it and a zero-width scalar stays with the one before it.
+fn break_word(mut lines: List[String], mut l: Line, text: String, end: u64, width: u64) {
+    let raw = string.as_bytes(text)
+    let mut at = l.from
+    l.to = at
+    l.cols = 0
+    while at < end {
+        let (next, cols) = if raw[at] > 0x20 && raw[at] < 0x7f {
+            if l.cols >= width {
+                end_line(mut lines, mut l, text)
+                l.from = l.to
+                l.cols = 0
             }
-            let sp_start = at
-            while at < n && raw[at] == b' ' {
-                at += 1
+            let limit = std.order.min(end, at + (width - l.cols))
+            let mut i = at + 1
+            while i < limit && raw[i] > 0x20 && raw[i] < 0x7f {
+                i += 1
             }
-            let count = at - sp_start
-            string.push_fill(mut gap, ' ', count)
-            gap_cols += count
-        } else if byte >= 0x21 && byte <= 0x7e {
-            if !in_word {
-                in_word = true
-                word_start = at
-            }
-            let run_start = at
-            while at < n && raw[at] >= 0x21 && raw[at] <= 0x7e {
-                at += 1
-            }
-            word_cols += at - run_start
+            (i, i - at)
         } else {
-            let Some((c, next)) = string.next_scalar(line, at) else {
+            let Some((c, next)) = string.next_scalar(text, at) else {
                 break
             }
             if term.is_escape(c) {
-                let end = term.escape_end(line, at)
-                if !in_word {
-                    string.push(mut gap, string.slice(line, at, end))
-                    string.push(mut gap_escapes, string.slice(line, at, end))
-                }
-                at = end
+                at = term.escape_end(text, at)
+                continue
+            }
+            let w = term.char_width(c)
+            if w > 0 && l.cols > 0 && l.cols + w > width {
+                end_line(mut lines, mut l, text)
+                l.from = l.to
+                l.cols = 0
+            }
+            (next, w)
+        }
+        l.cols += cols
+        l.to = next
+        at = next
+    }
+    l.to = end
+}
+
+// Wraps `text`, one line with no newline. Trailing spaces are dropped.
+fn wrap_line(mut lines: List[String], text: String, width: u64) {
+    let raw = string.as_bytes(text)
+    let n = list.len(raw)
+    // No scalar takes more columns than bytes.
+    if n <= width && option.is_none(find_escape(raw, 0, n)) {
+        let mut end = n
+        while end > 0 && raw[end - 1] == b' ' {
+            end -= 1
+        }
+        list.push(mut lines, string.from(string.slice(text, 0, end)))
+        return
+    }
+    let mut l = Line(head: string.new(), from: 0, to: 0, cols: 0)
+    let mut placed = false
+    let mut at: u64 = 0
+    loop {
+        // The gap before a word: spaces, and the escapes among them.
+        let gap = at
+        let mut gap_cols: u64 = 0
+        let mut escapes = false
+        while at < n {
+            if raw[at] == b' ' {
+                gap_cols += 1
+                at += 1
+                continue
+            }
+            let end = term.escape_end(text, at)
+            if end == at {
+                break
+            }
+            escapes = true
+            at = end
+        }
+        if at == n {
+            if escapes {
+                string.push(mut l.head, string.slice(text, l.from, l.to))
+                push_escapes(mut l.head, text, gap, n)
+                l.from = n
+                l.to = n
+            }
+            break
+        }
+        let word = at
+        let mut word_cols: u64 = 0
+        while at < n && raw[at] != b' ' {
+            if raw[at] > 0x20 && raw[at] < 0x7f {
+                at += 1
+                word_cols += 1
+                continue
+            }
+            let Some((c, next)) = string.next_scalar(text, at) else {
+                break
+            }
+            if term.is_escape(c) {
+                at = term.escape_end(text, at)
             } else {
-                if !in_word {
-                    in_word = true
-                    word_start = at
-                }
                 word_cols += term.char_width(c)
                 at = next
             }
         }
+        if l.cols + gap_cols + word_cols <= width {
+            l.to = at
+            l.cols += gap_cols + word_cols
+        } else {
+            if placed {
+                end_line(mut lines, mut l, text)
+            }
+            if escapes {
+                push_escapes(mut l.head, text, gap, word)
+            }
+            l.from = word
+            if word_cols <= width {
+                l.to = at
+                l.cols = word_cols
+            } else {
+                break_word(mut lines, mut l, text, at, width)
+            }
+        }
+        placed = true
     }
-    if in_word {
-        place(mut b, gap, gap_escapes, gap_cols, string.slice(line, word_start, n), word_cols)
-    } else {
-        string.push(mut b.text, gap_escapes)
-    }
-    end_line(mut b)
+    end_line(mut lines, mut l, text)
 }
 
 /// `text` wrapped greedily to lines of at most `width` columns (a `width` of 0 counts as 1).
@@ -471,34 +476,17 @@ fn wrap_line(mut b: Builder, line: String) {
 /// that ends inside an SGR style ends with `RESET` and the next line reopens the style.
 /// `text` of no lines gives one empty line.
 pub fn wrap_lines(text: String, width: u64) -> List[String] {
-    let mut b = Builder(
-        width: if width == 0 {
-            1
-        } else {
-            width
-        },
-        lines: list.new(),
-        text: string.new(),
-        cols: 0,
-        placed: false,
-    )
+    let columns = std.order.max(width, 1)
+    let mut lines: List[String] = list.new()
     let raw = string.as_bytes(text)
     let n = list.len(raw)
     let mut at: u64 = 0
-    loop {
-        match std.list.find_byte(raw, at, n, b'\n') {
-            Some(i) => {
-                wrap_line(mut b, string.slice(text, at, i))
-                at = i + 1
-            },
-            None => {
-                wrap_line(mut b, string.slice(text, at, n))
-                break
-            },
-        }
+    while let Some(i) = std.list.find_byte(raw, at, n, b'\n') {
+        wrap_line(mut lines, string.slice(text, at, i), columns)
+        at = i + 1
     }
-    close_styles(mut b.lines)
-    let Builder(width: _, lines, text: _, cols: _, placed: _) = b
+    wrap_line(mut lines, string.slice(text, at, n), columns)
+    close_styles(mut lines)
     lines
 }
 

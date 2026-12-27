@@ -1,5 +1,5 @@
-// Regenerate (--write) or verify (--check) the wide-character table in width.hirsel from the
-// pinned EastAsianWidth.txt in DIR. Run from the repository root:
+// Regenerate (--write) or verify (--check) the width tables in width.hirsel from the pinned
+// EastAsianWidth.txt in DIR and the categories of `std.char`. Run from the repository root:
 // hirsel run tools/width_table --frozen -- --check DIR
 
 const TARGET: String = "width.hirsel"
@@ -54,6 +54,64 @@ fn wide_ranges(source: String) -> Result[List[(u64, u64)], String] {
     Ok(take ranges)
 }
 
+// The columns of each scalar below 0x40000, two bits each, in blocks of 128 scalars: the
+// distinct blocks, and the number of each block in turn, eight to a word.
+fn tables(ranges: List[(u64, u64)]) -> (List[u64], List[u64]) {
+    let mut pages: List[u64] = []
+    let mut blocks: List[Inline[u64, 4]] = []
+    let mut range: u64 = 0
+    for page in 0u64 .. 2048 {
+        let mut block: Inline[u64, 4] = [0; 4]
+        for i in 0u64 .. 128 {
+            let code = page * 128 + i
+            while range < list.len(ranges) && ranges[range].1 < code {
+                range += 1
+            }
+            let zero = match char.from_u32(int.narrow(code)) {
+                Some(c) => {
+                    let k = char.category(c)
+                    k == Mn || k == Me || k == Cf || k == Cc
+                },
+                None => false,
+            }
+            let columns: u64 = if zero {
+                0
+            } else if range < list.len(ranges) && ranges[range].0 <= code {
+                2
+            } else {
+                1
+            }
+            block[i / 32] = block[i / 32] | columns << (i % 32 * 2)
+        }
+        let mut number: u64 = 0
+        while number < list.len(blocks) && blocks[number] != block {
+            number += 1
+        }
+        if number == list.len(blocks) {
+            list.push(mut blocks, block)
+        }
+        if page % 8 == 0 {
+            list.push(mut pages, 0)
+        }
+        pages[page / 8] = pages[page / 8] | number << (page % 8 * 8)
+    }
+    let mut words: List[u64] = []
+    for block in blocks {
+        for word in block {
+            list.push(mut words, word)
+        }
+    }
+    (take pages, take words)
+}
+
+fn push_words(mut out: String, name: String, words: List[u64]) {
+    string.push(mut out, "const \(name): Inline[\n    u64,\n    \(list.len(words)),\n] = [\n")
+    for word in words {
+        string.push(mut out, "    0x\(word:016x),\n")
+    }
+    string.push(mut out, "]\n")
+}
+
 fn generate(source: String) -> Result[String, String] {
     let Some(header) = string.strip_prefix(source, "# EastAsianWidth-") else {
         return Error("\(NAME): no version line")
@@ -71,16 +129,15 @@ fn generate(source: String) -> Result[String, String] {
     if list.len(parts) != 3 {
         return Error("\(NAME): no version line")
     }
-    let ranges = wide_ranges(source)?
-    let n = list.len(ranges)
-    let mut out = "\(NOTICE)\nconst WIDE_VERSION: (u8, u8, u8) = (\(parts[0]), \(parts[1]), \(parts[2]))\n\n"
-    string.push(mut out, "const WIDE_RANGES: u64 = \(n)\n\n")
-    string.push(mut out, "const WIDE: Inline[\n    u32,\n    \(2 * n),\n] = [\n")
-    for (lo, hi) in ranges {
-        string.push(mut out, "    0x\(std.hex.encode_u64_padded(lo, 5)),\n")
-        string.push(mut out, "    0x\(std.hex.encode_u64_padded(hi, 5)),\n")
+    let (major, minor, update) = char.UNICODE_VERSION
+    if version != "\(major).\(minor).\(update)" {
+        return Error("\(NAME): version \(version), but std.char has \(major).\(minor).\(update)")
     }
-    string.push(mut out, "]\n")
+    let (pages, blocks) = tables(wide_ranges(source)?)
+    let mut out = "\(NOTICE)\nconst WIDTH_VERSION: (u8, u8, u8) = (\(parts[0]), \(parts[1]), \(parts[2]))\n\n"
+    push_words(mut out, "WIDTH_PAGES", pages)
+    string.push(mut out, "\n")
+    push_words(mut out, "WIDTH_BLOCKS", blocks)
     Ok(take out)
 }
 

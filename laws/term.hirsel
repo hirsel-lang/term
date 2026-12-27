@@ -82,8 +82,8 @@ fn escape_byte_boundaries() {
 /// and 8.3.2: DCS and APC strings end at ST.
 @test
 fn display_width() -> Result[(), ()] {
-    if WIDE_VERSION != char.UNICODE_VERSION {
-        fail("the wide table is for another Unicode version: run tools/width_table")
+    if WIDTH_VERSION != char.UNICODE_VERSION {
+        fail("the width tables are for another Unicode version: run tools/width_table")
     }
     let mut rows: List[(char, u64)] = list.new()
     list.push(mut rows, ('a', 1))
