@@ -51,38 +51,41 @@ pub fn escape_end(t: String, at: u64) -> u64 {
         kind = b[i] - 0x40
     }
     i += 1
-    if kind == b'[' {
-        while i < n {
-            let c = b[i]
-            if c == 0x1b {
-                return i
-            }
-            i += 1
-            if (c >= 0x40 && c <= 0x7e) || c == 0x18 || c == 0x1a {
-                return i
-            }
-        }
-        return n
-    }
-    if kind == b']' || kind == b'P' || kind == b'X' || kind == b'^' || kind == b'_' {
-        while i < n {
-            let c = b[i]
-            if c == 0x1b {
-                return if i + 1 < n && b[i + 1] == b'\\' {
-                    i + 2
-                } else {
-                    i
+    match kind {
+        b'[' => {
+            while i < n {
+                let c = b[i]
+                if c == 0x1b {
+                    return i
+                }
+                i += 1
+                if (c >= 0x40 && c <= 0x7e) || c == 0x18 || c == 0x1a {
+                    return i
                 }
             }
-            i += 1
-            if c == 0x07 || c == 0x18 || c == 0x1a {
-                return i
+            return n
+        },
+        b']' | b'P' | b'X' | b'^' | b'_' => {
+            while i < n {
+                let c = b[i]
+                if c == 0x1b {
+                    return if i + 1 < n && b[i + 1] == b'\\' {
+                        i + 2
+                    } else {
+                        i
+                    }
+                }
+                i += 1
+                if c == 0x07 || c == 0x18 || c == 0x1a {
+                    return i
+                }
+                if c == 0xc2 && i < n && b[i] == 0x9c {
+                    return i + 1
+                }
             }
-            if c == 0xc2 && i < n && b[i] == 0x9c {
-                return i + 1
-            }
-        }
-        return n
+            return n
+        },
+        _ => {},
     }
     if kind >= 0x20 && kind <= 0x2f {
         while i < n && b[i] >= 0x20 && b[i] <= 0x2f {
