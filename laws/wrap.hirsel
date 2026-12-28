@@ -166,6 +166,59 @@ fn wrap_invariants() -> Result[(), ()] {
     Ok(())
 }
 
+/// bug: a line stops a word early or runs a word over, or a gap at a break is kept, at some
+/// place of the words in the line.
+/// oracle: the first-fit rule on (gap, word, columns) before the text is put together: a word
+/// joins the line when the line, its gap and itself fit, else starts the next line.
+@test
+fn wrap_first_fit() -> Result[(), ()] {
+    let vocabulary: Inline[
+        (String, u64),
+        6,
+    ] = [("a", 1), ("of", 2), ("line", 4), ("wrapping", 8), ("été", 3), ("日本", 4)]
+    let mut state = 1u64
+    for width in 8u64 .. 80 {
+        let mut text = string.new()
+        let mut want: List[String] = list.new()
+        let mut line = string.new()
+        let mut cols = 0u64
+        for i in 0u64 .. 60 {
+            state = int.wrapping_add(
+                int.wrapping_mul(state, 6364136223846793005),
+                1442695040888963407,
+            )
+            let pick = state >> 40
+            // Long runs of ASCII words, then the wide and accented ones among them.
+            let (word, wide) = vocabulary[
+                if i % 20 < 15 {
+                    pick % 4
+                } else {
+                    pick % 6
+                }
+            ]
+            let gap = if i == 0 {
+                0
+            } else {
+                1 + (pick >> 8) % 8 / 6
+            }
+            string.push_fill(mut text, ' ', gap)
+            string.push(mut text, word)
+            if cols + gap + wide <= width {
+                string.push_fill(mut line, ' ', gap)
+                cols += gap + wide
+            } else {
+                list.push(mut want, take line)
+                line = string.new()
+                cols = wide
+            }
+            string.push(mut line, word)
+        }
+        list.push(mut want, take line)
+        expect_lines("width \(width)", wrap_lines(text, width), want)
+    }
+    Ok(())
+}
+
 /// bug: the cut lands a column off around a wide scalar or the ellipsis, drops a mark from
 /// its base, keeps text past the cut, or loses the escapes that close a style.
 /// oracle: hand-cut by UAX #11 widths; escapes past the cut are kept after the ellipsis.

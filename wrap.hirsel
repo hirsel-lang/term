@@ -384,6 +384,45 @@ fn break_word(mut lines: List[String], mut l: Line, text: String, end: u64, widt
     l.to = end
 }
 
+// The end of the last word that ends at or before `limit`, when `from` to there is printable
+// ASCII and follows a word or starts the line; `from` when no word does.
+fn plain_words(raw: Bytes, from: u64, limit: u64) -> u64 {
+    let n = list.len(raw)
+    if n < 32 {
+        return from
+    }
+    let blank: Simd[u8, 32] = simd.splat(b' ')
+    let printable: Simd[u8, 32] = simd.splat(95)
+    let mut found = from
+    let mut after_space = 1u64
+    let mut at = from
+    // The byte at `limit` tells whether a word ends there.
+    while at <= limit && at < n {
+        let base = std.order.min(at, n - 32)
+        let v: Simd[u8, 32] = list.lanes(raw, base)
+        let skip = at - base
+        let spaces: u64 = int.widen(simd.bitmask(simd.eq(v, blank)) >> skip)
+        let plain: u64 = int.widen(
+            simd.bitmask(simd.lt(simd.wrapping_sub(v, blank), printable)) >> skip,
+        )
+        let run: u64 = int.widen(int.trailing_zeros(plain ^ 0x1ffffffff))
+        let seen = std.order.min(run, limit - at + 1)
+        let ends = spaces & ((spaces << 1 | after_space) ^ 0xffffffff) & ((1u64 << seen) - 1)
+        if ends != 0 {
+            found = at + 63 - int.widen(int.leading_zeros(ends))
+        }
+        if at + run == n && limit == n && raw[n - 1] != b' ' {
+            return n
+        }
+        if seen < 32 - skip {
+            break
+        }
+        after_space = spaces >> (31 - skip) & 1
+        at = base + 32
+    }
+    found
+}
+
 // Wraps `text`, one line with no newline. Trailing spaces are dropped.
 fn wrap_line(mut lines: List[String], text: String, width: u64) {
     let raw = string.as_bytes(text)
@@ -399,8 +438,21 @@ fn wrap_line(mut lines: List[String], text: String, width: u64) {
     }
     let mut l = Line(head: string.new(), from: 0, to: 0, cols: 0)
     let mut placed = false
+    let mut plain = true
     let mut at: u64 = 0
     loop {
+        if plain && l.cols < width {
+            let end = plain_words(raw, at, std.order.min(n, at + (width - l.cols)))
+            if end > at {
+                l.cols += end - at
+                l.to = end
+                at = end
+                placed = true
+            } else {
+                // Not again before the next line: the rest of this one may be other text.
+                plain = false
+            }
+        }
         // The gap before a word: spaces, and the escapes among them.
         let gap = at
         let mut gap_cols: u64 = 0
@@ -435,6 +487,12 @@ fn wrap_line(mut lines: List[String], text: String, width: u64) {
                 word_cols += 1
                 continue
             }
+            // U+00C0 to U+02FF, the accented Latin letters, are one column each.
+            if raw[at] >= 0xc3 && raw[at] <= 0xcb {
+                at += 2
+                word_cols += 1
+                continue
+            }
             let Some((c, next)) = string.next_scalar(text, at) else {
                 break
             }
@@ -449,6 +507,7 @@ fn wrap_line(mut lines: List[String], text: String, width: u64) {
             l.to = at
             l.cols += gap_cols + word_cols
         } else {
+            plain = true
             if placed {
                 end_line(mut lines, mut l, text)
             }
