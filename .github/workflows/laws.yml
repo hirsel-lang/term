@@ -39,6 +39,7 @@ jobs:
         hirsel.ai/term@1/wrap/padding
         hirsel.ai/term@1/wrap/truncate_cases
         hirsel.ai/term@1/wrap/wrap_invariants
+        hirsel.ai/term@1/wrap/wrap_first_fit
         hirsel.ai/term@1/wrap/wrap_plain
         hirsel.ai/term@1/wrap/wrap_styles
         hirsel.ai/term@1/box/extreme_dimensions
