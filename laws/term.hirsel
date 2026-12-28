@@ -22,7 +22,7 @@ fn sgr_styles() -> Result[(), ()] {
 }
 
 /// bug: a control a terminal acts on (CR, ESC, a C1 CSI, DEL, a bidirectional override)
-/// passes through, or tab, newline or ordinary text is changed.
+/// passes through at some offset, or tab, newline or ordinary text is changed.
 /// oracle: caret notation (`^` and the code plus 0x40; DEL is `^?`), the C1 map onto it
 /// (U+009B CSI is `^[`, U+0085 is `^E`) and the bidi controls of UAX #9 §2 shown as `<U+XXXX>`.
 @test
@@ -36,11 +36,17 @@ fn sanitize_controls() -> Result[(), ()] {
     list.push(mut rows, ("x\u{202e}y", "x<U+202E>y"))
     list.push(mut rows, ("\u{2066}\u{2069}", "<U+2066><U+2069>"))
     list.push(mut rows, ("\u{2029}", "\u{2029}"))
+    list.push(mut rows, ("\u{a0}—\u{2065}\u{202d}", "\u{a0}—\u{2065}<U+202D>"))
     list.push(mut rows, ("t\tn\né", "t\tn\né"))
     for r in rows {
-        let got = sanitize(r.0)
-        if got != r.1 {
-            differs("sanitize", got, string.from(r.1))
+        for before in 0u64 .. 34 {
+            let mut pad = string.new()
+            string.push_repeat(mut pad, "-", before)
+            let got = sanitize("\(pad)\(r.0)-\(pad)")
+            let want = "\(pad)\(r.1)-\(pad)"
+            if got != want {
+                differs("sanitize", got, want)
+            }
         }
     }
     Ok(())
