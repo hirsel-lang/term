@@ -453,3 +453,70 @@ fn track_close_styles_and_trim_differential() -> Result[(), ()] {
     }
     Ok(())
 }
+
+@test
+fn prop_prune_over_64_sgr_matches_reference() -> Result[(), String] {
+    let mut seqs: List[String] = list.new()
+    list.push(mut seqs, string.from("\u{1b}[1m"))
+    list.push(mut seqs, string.from("\u{1b}[2m"))
+    list.push(mut seqs, string.from("\u{1b}[3m"))
+    list.push(mut seqs, string.from("\u{1b}[4m"))
+    list.push(mut seqs, string.from("\u{1b}[31m"))
+    list.push(mut seqs, string.from("\u{1b}[32m"))
+    list.push(mut seqs, string.from("\u{1b}[44m"))
+    list.push(mut seqs, string.from("\u{1b}[22m"))
+    list.push(mut seqs, string.from("\u{1b}[24m"))
+    list.push(mut seqs, string.from("\u{1b}[39m"))
+    list.push(mut seqs, string.from("\u{1b}[4:0m"))
+    list.push(mut seqs, string.from("\u{1b}[58;5;9m"))
+    list.push(mut seqs, string.from("\u{1b}[59m"))
+    list.push(mut seqs, string.from("\u{1b}[7m"))
+    list.push(mut seqs, string.from("\u{1b}[9m"))
+    list.push(mut seqs, string.from("\u{1b}[0;33m"))
+    list.push(mut seqs, string.from("\u{1b}[0m"))
+    list.push(mut seqs, string.from("\u{9b}1;34m"))
+    let m = list.len(seqs)
+    let g = std.prop.make(
+        fn(mut s: std.prop.Source) -> List[u64] {
+            let n = match std.prop.below(mut s, 3) {
+                0 => std.prop.below(mut s, 65),
+                1 => 65 + std.prop.below(mut s, 64),
+                _ => 129 + std.prop.below(mut s, 64),
+            }
+            let mut picks: List[u64] = list.with_capacity(n)
+            for _ in 0u64 .. n {
+                list.push(mut picks, std.prop.below(mut s, m))
+            }
+            picks
+        },
+        fn(picks: List[u64], mut out: String) {
+            string.push(mut out, "sgr_picks(len=\(list.len(picks)))")
+        },
+    )
+    let mut cfg = std.prop.config()
+    cfg.cases = 300
+    let r = std.prop.check(
+        cfg,
+        g,
+        fn(picks: List[u64]) -> Result[(), String] {
+            let mut got_open: List[Open] = list.with_capacity(list.len(picks))
+            let mut want_open: List[Open] = list.with_capacity(list.len(picks))
+            for idx in picks {
+                let seq = seqs[idx]
+                let sgr = option.unwrap(sgr_effect(seq))
+                list.push(mut got_open, Open(sgr, text: string.from(seq)))
+                list.push(mut want_open, Open(sgr, text: string.from(seq)))
+            }
+            prune(mut got_open)
+            ref_prune(mut want_open)
+            if open_texts(got_open) != open_texts(want_open) {
+                return Error("prune diverged from ref_prune")
+            }
+            Ok(())
+        },
+    )
+    match r {
+        Ok(()) => Ok(()),
+        Error(()) => Error("std.prop prune check failed"),
+    }
+}

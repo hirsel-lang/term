@@ -159,7 +159,7 @@ fn splice(old: String, table: String) -> Result[String, String] {
     Ok(take out)
 }
 
-fn run(root: Dir, ucd: String, write: bool) -> Result[(), String] waits {
+fn run(root: Dir, ucd: String, write: bool) -> Result[(), String] {
     let source_dir = std.dir.narrow(root, ucd) ?=> |_| "cannot open \(ucd)"
     let mut raw: Bytes = list.new()
     std.file.read(source_dir, mut raw, NAME) ?=> |_| "cannot read \(ucd)/\(NAME)"
@@ -182,7 +182,7 @@ fn run(root: Dir, ucd: String, write: bool) -> Result[(), String] waits {
     Ok(())
 }
 
-pub fn main(argv: Args, root: Dir, err: Stderr) -> Result[(), Exit] waits {
+pub fn main(argv: Args, root: Dir, err: Stderr) -> Result[(), Exit] {
     let mode = match args.get(argv, 0) {
         Some(s) => clone(s),
         None => ""

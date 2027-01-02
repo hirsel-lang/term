@@ -57,13 +57,15 @@ fn padded_width(width: u64, pad: u64) -> u64 {
     int.saturating_add(width, pad_twice(pad))
 }
 
+const MAX_PADDING: u64 = 1024
+
 /// `body` in a frame, as lines each ending in `\n`. One trailing newline of `body` is
 /// ignored, so a rendered table or tree can be framed. A title sits in the top border,
 /// `─ Title ─`, widening the panel or, under a fixed width, cut with `…` (and dropped when
 /// there is no room for one column of it); newlines in it become spaces.
 pub fn render(body: String, p: Panel) -> String {
     let (tl, tr, bl, br, h, v) = glyphs(p.frame)
-    let pad = if p.padding >= int.U64_MAX / 2 {
+    let pad = if p.padding > MAX_PADDING {
         0
     } else {
         p.padding

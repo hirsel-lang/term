@@ -160,55 +160,40 @@ fn prune(mut open: List[Open]) {
     if n == 0 {
         return
     }
+    // `later` is a 32-bit mask that only gains bits, so at most 32 entries can decide a bit.
     let mut later: u32 = 0
-    if n <= 64 {
-        let mut decides: Inline[u32, 64] = [0; 64]
-        let mut i = n
-        while i > 0 {
-            i -= 1
-            let e = open[i].sgr
-            decides[i] = e.touched & (ALL ^ later)
+    let mut kept: Inline[(u64, u32), 32] = [(0, 0); 32]
+    let mut count: u64 = 0
+    let mut i = n
+    while i > 0 {
+        i -= 1
+        let e = open[i].sgr
+        let own = e.touched & (ALL ^ later)
+        if own != 0 {
+            kept[count] = (i, own)
+            count += 1
             later = later | e.touched
-        }
-        let mut on: u32 = 0
-        let mut write: u64 = 0
-        for read in 0 .. n {
-            let own = decides[read]
-            let e = open[read].sgr
-            if own & (e.on | on) != 0 {
-                on = (on & (ALL ^ e.touched)) | e.on
-                if write != read {
-                    list.swap(mut open, write, read)
-                }
-                write += 1
+            if later == ALL {
+                break
             }
         }
-        list.truncate(mut open, write)
-    } else {
-        let mut decides: List[u32] = list.with_capacity(n)
-        list.fill(mut decides, n, 0)
-        let mut i = n
-        while i > 0 {
-            i -= 1
-            let e = open[i].sgr
-            decides[i] = e.touched & (ALL ^ later)
-            later = later | e.touched
-        }
-        let mut on: u32 = 0
-        let mut write: u64 = 0
-        for read in 0 .. n {
-            let own = decides[read]
-            let e = open[read].sgr
-            if own & (e.on | on) != 0 {
-                on = (on & (ALL ^ e.touched)) | e.on
-                if write != read {
-                    list.swap(mut open, write, read)
-                }
-                write += 1
-            }
-        }
-        list.truncate(mut open, write)
     }
+    let mut on: u32 = 0
+    let mut write: u64 = 0
+    let mut k = count
+    while k > 0 {
+        k -= 1
+        let (read, own) = kept[k]
+        let e = open[read].sgr
+        if own & (e.on | on) != 0 {
+            on = (on & (ALL ^ e.touched)) | e.on
+            if write != read {
+                list.swap(mut open, write, read)
+            }
+            write += 1
+        }
+    }
+    list.truncate(mut open, write)
 }
 
 fn is_c1_escape_second(b1: u8) -> bool {

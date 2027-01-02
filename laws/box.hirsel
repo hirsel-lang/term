@@ -85,12 +85,15 @@ fn panels() -> Result[(), ()] {
 /// oracle: every extreme padding value remains a valid small panel when the requested width is 1.
 @test
 fn extreme_dimensions() -> Result[(), ()] {
-    let values: List[u64] = [int.U64_MAX / 2, int.U64_MAX - 1, int.U64_MAX]
+    let values: List[u64] = [int.U64_MAX / 2 - 1, int.U64_MAX / 2, int.U64_MAX - 1, int.U64_MAX]
+    let widths: List[Option[u64]] = [Some(1u64), None]
     for padding in values {
-        let p = Panel(frame: Ascii, title: None, padding: padding, width: Some(1))
-        let got = render("x", p)
-        if string.byte_len(got) > 100 || !string.contains(got, "x") {
-            fail("extreme panel dimensions")
+        for width in widths {
+            let p = Panel(frame: Ascii, title: None, padding: padding, width: width)
+            let got = render("x", p)
+            if string.byte_len(got) > 100 || !string.contains(got, "x") {
+                fail("extreme panel dimensions")
+            }
         }
     }
     Ok(())
@@ -120,4 +123,72 @@ fn summaries() -> Result[(), ()] {
     )
     expect("untitled callout", callout("", "x\n", Ascii), "| x\n")
     Ok(())
+}
+
+@test
+fn prop_box_dimensions_and_extreme_padding() -> Result[(), String] {
+    let frames: Inline[Frame, 5] = [Square, Rounded, Heavy, Double, Ascii]
+    let g = std.prop.make(
+        fn(mut s: std.prop.Source) -> (Panel, String) {
+            let frame = frames[std.prop.below(mut s, 5)]
+            let padding = match std.prop.below(mut s, 7) {
+                0 => 0u64,
+                1 => std.prop.below(mut s, 8),
+                2 => 1024u64,
+                3 => 1025u64,
+                4 => int.U64_MAX / 2 - 1,
+                5 => int.U64_MAX / 2,
+                _ => int.U64_MAX - std.prop.below(mut s, 3),
+            }
+            let width = match std.prop.below(mut s, 4) {
+                0 => None,
+                1 => Some(0u64),
+                2 => Some(1 + std.prop.below(mut s, 32)),
+                _ => Some(64u64),
+            }
+            let title = if std.prop.below(mut s, 2) == 0 {
+                None
+            } else {
+                Some(string.from("Title"))
+            }
+            let body = match std.prop.below(mut s, 4) {
+                0 => string.from(""),
+                1 => string.from("x"),
+                2 => string.from("hello world\nsecond line"),
+                _ => string.from("日本語 text"),
+            }
+            (Panel(frame: frame, title: title, padding: padding, width: width), body)
+        },
+        fn(x: (Panel, String), mut out: String) {
+            string.push(mut out, "Panel(padding=\(x.0.padding))")
+        },
+    )
+    let mut cfg = std.prop.config()
+    cfg.cases = 300
+    let r = std.prop.check(
+        cfg,
+        g,
+        fn(x: (Panel, String)) -> Result[(), String] {
+            let (p, body) = x
+            let got = render(body, p)
+            if !string.ends_with(got, "\n") {
+                return Error("rendered panel did not end with newline")
+            }
+            let lines = wrap.split_lines(string.slice(got, 0, string.byte_len(got) - 1))
+            if list.len(lines) < 3 {
+                return Error("rendered panel had fewer than 3 lines")
+            }
+            let w0 = term.width(lines[0])
+            for line in lines {
+                if term.width(line) != w0 {
+                    return Error("rendered panel lines had mismatched widths")
+                }
+            }
+            Ok(())
+        },
+    )
+    match r {
+        Ok(()) => Ok(()),
+        Error(()) => Error("std.prop box check failed"),
+    }
 }
